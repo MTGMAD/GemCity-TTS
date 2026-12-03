@@ -94,27 +94,27 @@ impl AppState {
         }
 
         Self {
-            settings: use_signal(|| loaded_settings),
-            vault: use_signal(|| vault_opt),
-            vault_tree: use_signal(|| initial_tree),
-            vault_manifest: use_signal(|| initial_manifest),
-            vault_search: use_signal(String::new),
-            expanded_folders: use_signal(BTreeSet::new),
+            settings: Signal::new(loaded_settings),
+            vault: Signal::new(vault_opt),
+            vault_tree: Signal::new(initial_tree),
+            vault_manifest: Signal::new(initial_manifest),
+            vault_search: Signal::new(String::new()),
+            expanded_folders: Signal::new(BTreeSet::new()),
 
-            active_note_path: use_signal(|| initial_note_path),
-            editor_content: use_signal(|| initial_content),
-            editor_dirty: use_signal(|| false),
-            selected_text: use_signal(String::new),
+            active_note_path: Signal::new(initial_note_path),
+            editor_content: Signal::new(initial_content),
+            editor_dirty: Signal::new(false),
+            selected_text: Signal::new(String::new()),
 
-            engines: use_signal(|| catalog),
-            install_statuses: use_signal(|| statuses),
-            reference_audio_path: use_signal(|| None),
+            engines: Signal::new(catalog),
+            install_statuses: Signal::new(statuses),
+            reference_audio_path: Signal::new(None),
 
-            context_menu: use_signal(|| None),
-            settings_open: use_signal(|| false),
-            settings_tab: use_signal(|| SettingsTab::Engines),
-            mp3_dialog: use_signal(|| None),
-            toast_message: use_signal(|| None),
+            context_menu: Signal::new(None),
+            settings_open: Signal::new(false),
+            settings_tab: Signal::new(SettingsTab::Engines),
+            mp3_dialog: Signal::new(None),
+            toast_message: Signal::new(None),
         }
     }
 

@@ -29,7 +29,7 @@ fn main() {
         .with_inner_size(LogicalSize::new(1380.0, 860.0))
         .with_min_inner_size(LogicalSize::new(920.0, 600.0));
 
-    let cfg = Config::new().with_window(window);
+    let cfg = Config::new().with_window(window).with_menu(None);
     dioxus::LaunchBuilder::desktop().with_cfg(cfg).launch(App);
 }
 
@@ -74,5 +74,16 @@ fn App() -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_renders_without_panicking() {
+        let mut dom = VirtualDom::new(App);
+        dom.rebuild_in_place();
     }
 }
