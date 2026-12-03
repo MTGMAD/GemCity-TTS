@@ -27,8 +27,10 @@ pub fn TtsSidebar() -> Element {
     let cpu_threads = settings.effective_cpu_threads();
     let total_cores = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
 
+    let right_width = settings.right_sidebar_width_px.clamp(240.0, 560.0);
+
     rsx! {
-        aside { class: "right-sidebar",
+        aside { class: "right-sidebar", style: "width: {right_width:.0}px;",
             div { class: "sidebar-header",
                 span { class: "sidebar-title", "TTS Studio" }
                 button {

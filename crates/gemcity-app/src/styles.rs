@@ -108,6 +108,40 @@ html, body, #main {
     color: var(--text-primary);
 }
 
+.app-shell.is-resizing {
+    user-select: none;
+    cursor: col-resize;
+}
+
+.sidebar-resizer {
+    width: 5px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    background: transparent;
+    position: relative;
+    z-index: 10;
+    margin: 0 -2px;
+    transition: background 0.14s ease;
+}
+
+.sidebar-resizer::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    width: 1px;
+    background: transparent;
+    transition: background 0.14s ease, width 0.14s ease, left 0.14s ease;
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer.active::after {
+    left: 1px;
+    width: 3px;
+    background: var(--accent);
+}
+
 /* Top Bar — Compact 40px studio chrome */
 .top-bar {
     height: 40px;

@@ -78,6 +78,21 @@ pub struct Mp3ExportDialogState {
     pub new_custom_value: String,
 }
 
+/// Which sidebar splitter is currently being dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeSide {
+    Left,
+    Right,
+}
+
+/// Active sidebar drag state using delta math from mousedown for smooth 60fps resizing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SidebarResizeDrag {
+    pub side: ResizeSide,
+    pub start_x: f64,
+    pub start_width: f64,
+}
+
 /// Reactive workspace state shared across all Dioxus components via Context.
 #[derive(Clone, Copy)]
 pub struct AppState {
@@ -96,6 +111,8 @@ pub struct AppState {
     pub inline_rename_value: Signal<String>,
     /// Drag-and-drop state for moving notes/folders inside the Vault tree.
     pub dragged_path: Signal<Option<String>>,
+    /// Active drag state when resizing the left or right sidebar.
+    pub resizing_sidebar: Signal<Option<SidebarResizeDrag>>,
 
     /// Open tabs in the center editor workspace (Notes and Audio files).
     pub open_tabs: Signal<Vec<OpenTab>>,
@@ -183,6 +200,7 @@ impl AppState {
             inline_rename_path: Signal::new(None),
             inline_rename_value: Signal::new(String::new()),
             dragged_path: Signal::new(None),
+            resizing_sidebar: Signal::new(None),
 
             open_tabs: Signal::new(initial_tabs),
             active_tab_idx: Signal::new(initial_tab_idx),

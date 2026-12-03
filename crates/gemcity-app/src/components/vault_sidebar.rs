@@ -20,8 +20,10 @@ pub fn VaultSidebar() -> Element {
     let full_tree = state.vault_tree.read().clone();
     let visible_tree = Vault::filter_tree(&full_tree, &search_query);
 
+    let left_width = state.settings.read().left_sidebar_width_px.clamp(180.0, 560.0);
+
     rsx! {
-        aside { class: "left-sidebar",
+        aside { class: "left-sidebar", style: "width: {left_width:.0}px;",
             // Obsidian-style compact icon action bar
             div { class: "vault-toolbar",
                 div { class: "vault-toolbar-actions",

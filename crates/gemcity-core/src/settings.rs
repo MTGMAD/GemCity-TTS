@@ -71,6 +71,8 @@ pub struct AppSettings {
     pub editor_view_mode: EditorViewMode,
     pub left_sidebar_open: bool,
     pub right_sidebar_open: bool,
+    pub left_sidebar_width_px: f64,
+    pub right_sidebar_width_px: f64,
     pub last_vault_path: Option<PathBuf>,
     pub cpu_profile: CpuProfile,
     /// Optional explicit CPU thread override (when `Some`, takes precedence over `cpu_profile`).
@@ -97,6 +99,8 @@ impl Default for AppSettings {
             editor_view_mode: EditorViewMode::Split,
             left_sidebar_open: true,
             right_sidebar_open: true,
+            left_sidebar_width_px: 256.0,
+            right_sidebar_width_px: 300.0,
             last_vault_path: None,
             cpu_profile: CpuProfile::Balanced,
             cpu_thread_override: None,
