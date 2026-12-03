@@ -1,9 +1,15 @@
 use dioxus::prelude::*;
-use gemcity_audio::Mp3TagMetadata;
-use gemcity_core::{AppSettings, Vault, VaultEntry, VaultManifest, VaultSortOrder};
+use gemcity_audio::{
+    AudioPlayerHandle, Mp3EncodeOptions, Mp3TagMetadata, PlaybackSnapshot, export_mp3_with_tags,
+    synthesize_preview_pcm,
+};
+use gemcity_core::{
+    AppSettings, AudioExportRecord, Vault, VaultEntry, VaultManifest, VaultSortOrder,
+    format_audio_embed,
+};
 use gemcity_tts::{EngineDescriptor, InstallStatus, builtin_engine_catalog};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Active tab inside the Settings modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,6 +59,7 @@ pub struct Mp3ExportDialogState {
     pub metadata: Mp3TagMetadata,
     pub output_path: String,
     pub insert_inline_player: bool,
+    pub cover_art_label: Option<String>,
     pub new_custom_key: String,
     pub new_custom_value: String,
 }
@@ -85,6 +92,12 @@ pub struct AppState {
     pub engines: Signal<Vec<EngineDescriptor>>,
     pub install_statuses: Signal<BTreeMap<String, InstallStatus>>,
     pub reference_audio_path: Signal<Option<PathBuf>>,
+
+    /// Thread-safe local `rodio` audio player handle + reactive playback snapshot.
+    pub audio_player: Signal<AudioPlayerHandle>,
+    pub playback: Signal<PlaybackSnapshot>,
+    /// Bumped whenever an MP3 is exported so inline players refresh tags & waveforms.
+    pub audio_revision: Signal<u64>,
 
     pub context_menu: Signal<Option<ContextMenuState>>,
     pub vault_context_menu: Signal<Option<VaultContextMenuState>>,
@@ -155,6 +168,10 @@ impl AppState {
             engines: Signal::new(catalog),
             install_statuses: Signal::new(statuses),
             reference_audio_path: Signal::new(None),
+
+            audio_player: Signal::new(AudioPlayerHandle::new()),
+            playback: Signal::new(PlaybackSnapshot::default()),
+            audio_revision: Signal::new(0),
 
             context_menu: Signal::new(None),
             vault_context_menu: Signal::new(None),
@@ -634,9 +651,201 @@ impl AppState {
             metadata,
             output_path: default_output_path,
             insert_inline_player: settings.auto_insert_inline_player,
+            cover_art_label: None,
             new_custom_key: String::new(),
             new_custom_value: String::new(),
         }));
+    }
+
+    /// Resolves a vault-relative (or absolute) audio embed path to an absolute filesystem path.
+    pub fn resolve_audio_path(&self, raw_path: &str) -> Option<PathBuf> {
+        let p = Path::new(raw_path);
+        if p.is_absolute() {
+            return Some(p.to_path_buf());
+        }
+        self.vault
+            .read()
+            .as_ref()
+            .and_then(|v| v.resolve_safe(raw_path).ok())
+    }
+
+    /// Plays the given Markdown text immediately using the local `rodio` player.
+    /// Uses the built-in cadence preview until a neural CPU engine is installed in Phases 3–4.
+    pub fn read_aloud(&mut self, raw_markdown: &str) {
+        let spoken = gemcity_core::markdown_to_tts_text(raw_markdown);
+        if spoken.trim().is_empty() {
+            self.notify("Nothing to read — write or highlight some text first.");
+            return;
+        }
+        let speed = self.settings.read().default_speed;
+        let label = self
+            .active_note_path
+            .read()
+            .as_deref()
+            .map_or_else(|| "Read Aloud".to_string(), display_note_title);
+        let pcm = synthesize_preview_pcm(&spoken, speed);
+        let handle = self.audio_player.read().clone();
+        match handle.play_pcm(pcm, format!("{label} (Preview)")) {
+            Ok(()) => {
+                self.playback.set(handle.snapshot());
+                self.notify(format!(
+                    "Playing audio preview ({} words) — neural TTS voices install in Phases 3–4.",
+                    spoken.split_whitespace().count()
+                ));
+            }
+            Err(err) => self.notify(format!("Audio playback failed: {err}")),
+        }
+    }
+
+    /// Plays a local audio file or toggles pause/resume if that exact file is already active.
+    pub fn play_or_toggle_audio_file(
+        &mut self,
+        full_path: PathBuf,
+        label: String,
+        known_duration: Option<f32>,
+    ) {
+        let handle = self.audio_player.read().clone();
+        let snap = handle.snapshot();
+        if snap.active_path.as_ref() == Some(&full_path) && (snap.is_playing || snap.is_paused) {
+            handle.toggle_pause();
+            self.playback.set(handle.snapshot());
+            return;
+        }
+        let speed = self.settings.read().default_speed;
+        match handle.play_file(full_path, label, speed, known_duration) {
+            Ok(()) => self.playback.set(handle.snapshot()),
+            Err(err) => self.notify(format!("Could not play audio: {err}")),
+        }
+    }
+
+    pub fn toggle_pause_playback(&mut self) {
+        let handle = self.audio_player.read().clone();
+        handle.toggle_pause();
+        self.playback.set(handle.snapshot());
+    }
+
+    pub fn stop_playback(&mut self) {
+        let handle = self.audio_player.read().clone();
+        handle.stop();
+        self.playback.set(handle.snapshot());
+    }
+
+    pub fn seek_playback(&mut self, secs: f32) {
+        let handle = self.audio_player.read().clone();
+        handle.seek(secs);
+        self.playback.set(handle.snapshot());
+    }
+
+    pub fn cycle_playback_speed(&mut self) {
+        let handle = self.audio_player.read().clone();
+        let cur = handle.snapshot().speed;
+        let next = if cur < 0.9 {
+            1.0
+        } else if cur < 1.2 {
+            1.25
+        } else if cur < 1.45 {
+            1.5
+        } else if cur < 1.9 {
+            2.0
+        } else {
+            0.75
+        };
+        handle.set_speed(next);
+        self.playback.set(handle.snapshot());
+    }
+
+    /// Encodes audio to MP3 via LAME, writes all `ID3v2.3` tags (including full `USLT` transcript,
+    /// `TXXX` Engine/Model/Voice provenance, custom tags, and `APIC` cover art), updates
+    /// `.gemcity/manifest.json`, and optionally inserts an inline player embed into the active note.
+    pub fn export_mp3_now(&mut self) {
+        let Some(dialog) = self.mp3_dialog.read().clone() else {
+            return;
+        };
+        let out_trimmed = dialog.output_path.trim();
+        if out_trimmed.is_empty() {
+            self.notify("Please choose an output file path.");
+            return;
+        }
+        let output_path = PathBuf::from(out_trimmed);
+        let speed = dialog
+            .metadata
+            .provenance
+            .as_ref()
+            .map_or_else(|| self.settings.read().default_speed, |p| p.speed);
+        let bitrate_kbps = self.settings.read().default_mp3_bitrate_kbps;
+
+        let pcm = synthesize_preview_pcm(&dialog.metadata.full_text, speed);
+        let opts = Mp3EncodeOptions {
+            bitrate_kbps,
+            normalize_peak: true,
+        };
+
+        let exported = match export_mp3_with_tags(&pcm, &output_path, &dialog.metadata, opts) {
+            Ok(info) => info,
+            Err(err) => {
+                self.notify(format!("MP3 export failed: {err}"));
+                return;
+            }
+        };
+
+        // Compute vault-relative path when saved inside the active vault
+        let vault_root_opt = self.vault.read().as_ref().map(|v| v.root().to_path_buf());
+        let rel_or_abs = vault_root_opt
+            .as_ref()
+            .and_then(|root| output_path.strip_prefix(root).ok())
+            .map_or_else(
+                || output_path.display().to_string(),
+                |rel| rel.to_string_lossy().replace('\\', "/"),
+            );
+
+        // Persist provenance & transcript record to `<vault>/.gemcity/manifest.json`
+        if let (Some(root), Some(prov)) = (vault_root_opt, dialog.metadata.provenance.clone()) {
+            let mut manifest = self.vault_manifest.read().clone();
+            manifest.record_export(AudioExportRecord {
+                audio_rel_path: rel_or_abs.clone(),
+                source_note_rel_path: self.active_note_path.read().clone(),
+                title: dialog.metadata.title.clone(),
+                full_text: dialog.metadata.full_text.clone(),
+                duration_secs: Some(exported.duration_secs),
+                provenance: prov,
+            });
+            let _ = manifest.save(&root);
+            self.vault_manifest.set(manifest);
+        }
+
+        // Optionally insert an inline Markdown audio player right into the active note
+        if dialog.insert_inline_player && self.active_note_path.read().is_some() {
+            let label = if dialog.metadata.title.trim().is_empty() {
+                "Exported Audio".to_string()
+            } else {
+                dialog.metadata.title.trim().to_string()
+            };
+            let embed = format_audio_embed(&label, &rel_or_abs);
+            {
+                let mut content = self.editor_content.write();
+                if !content.is_empty() && !content.ends_with('\n') {
+                    content.push('\n');
+                }
+                if !content.is_empty() && !content.ends_with("\n\n") {
+                    content.push('\n');
+                }
+                content.push_str(&embed);
+                content.push('\n');
+            }
+            self.editor_dirty.set(true);
+            self.save_active_note_if_dirty();
+        }
+
+        self.mp3_dialog.set(None);
+        let next_rev = *self.audio_revision.read() + 1;
+        self.audio_revision.set(next_rev);
+        self.refresh_vault_tree();
+
+        let kb = exported.file_size_bytes.div_ceil(1024);
+        self.notify(format!(
+            "Exported MP3 ({kb} KB, {:.1}s) with full ID3v2 tags & transcript to `{rel_or_abs}`.",
+            exported.duration_secs
+        ));
     }
 }
 

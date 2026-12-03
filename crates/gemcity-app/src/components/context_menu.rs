@@ -47,12 +47,7 @@ pub fn EditorContextMenu() -> Element {
                     } else {
                         selected_for_read.clone()
                     };
-                    let spoken = gemcity_core::markdown_to_tts_text(&raw);
-                    let words = spoken.split_whitespace().count();
-                    let engine_id = state.settings.read().active_engine_id.clone();
-                    state.notify(format!(
-                        "Queued {words} words for CPU Read Aloud ({engine_id}) — live synthesis connects in Phases 2–3."
-                    ));
+                    state.read_aloud(&raw);
                 },
                 span { class: "context-item-left",
                     Icon { kind: IconKind::Play, size: 13 }

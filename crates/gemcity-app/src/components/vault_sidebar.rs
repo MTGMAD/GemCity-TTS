@@ -246,9 +246,13 @@ fn VaultTreeNode(entry: VaultEntry) -> Element {
                             state.open_note(&rel_click);
                         }
                         VaultEntryKind::Audio => {
-                            state.notify(format!(
-                                "Audio file `{rel_click}` — interactive playback lands in Phase 2."
-                            ));
+                            if let Some(full_path) = state.resolve_audio_path(&rel_click) {
+                                state.play_or_toggle_audio_file(
+                                    full_path,
+                                    display_note_title(&rel_click),
+                                    None,
+                                );
+                            }
                         }
                         VaultEntryKind::Other => {}
                     }

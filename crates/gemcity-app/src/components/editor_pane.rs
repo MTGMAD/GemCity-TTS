@@ -227,13 +227,140 @@ pub fn StatusBar() -> Element {
 }
 
 #[component]
+pub fn TransportBar() -> Element {
+    let mut state = use_context::<AppState>();
+    let snap = state.playback.read().clone();
+
+    if !snap.is_playing && !snap.is_paused {
+        return rsx! {};
+    }
+
+    let pct = if snap.duration_secs > 0.01 {
+        ((snap.position_secs / snap.duration_secs) * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let label = snap
+        .active_label
+        .unwrap_or_else(|| "Playing Audio".to_string());
+
+    rsx! {
+        div { class: "transport-bar",
+            div { class: "transport-left",
+                button {
+                    class: "ghost-icon-btn",
+                    title: if snap.is_paused { "Resume" } else { "Pause" },
+                    onclick: move |_| state.toggle_pause_playback(),
+                    if snap.is_paused {
+                        Icon { kind: IconKind::Play, size: 14 }
+                    } else {
+                        Icon { kind: IconKind::Pause, size: 14 }
+                    }
+                }
+                button {
+                    class: "ghost-icon-btn",
+                    title: "Stop",
+                    onclick: move |_| state.stop_playback(),
+                    Icon { kind: IconKind::Square, size: 12 }
+                }
+                span { class: "transport-title", title: "{label}", "{label}" }
+            }
+
+            div { class: "transport-progress",
+                span { class: "inline-player-time", "{format_mm_ss(snap.position_secs)}" }
+                div { class: "transport-track",
+                    div { class: "transport-track-fill", style: "width: {pct:.1}%;" }
+                }
+                span { class: "inline-player-time", "{format_mm_ss(snap.duration_secs)}" }
+            }
+
+            button {
+                class: "btn btn-sm btn-ghost",
+                title: "Cycle playback speed",
+                onclick: move |_| state.cycle_playback_speed(),
+                "{snap.speed:.2}x"
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct LoadedInlineAudio {
+    full_path: std::path::PathBuf,
+    duration_secs: f32,
+    peaks: Vec<f32>,
+    tags: gemcity_audio::Mp3TagMetadata,
+}
+
+#[component]
 fn InlineAudioCard(
     embed: gemcity_core::AudioEmbed,
     record: Option<gemcity_core::AudioExportRecord>,
 ) -> Element {
     let mut state = use_context::<AppState>();
     let mut show_transcript = use_signal(|| false);
+    let mut show_tags = use_signal(|| false);
+
     let embed_path = embed.path.clone();
+    let loaded = use_memo(move || {
+        let _rev = *state.audio_revision.read();
+        let full_path = state.resolve_audio_path(&embed_path)?;
+        if !full_path.exists() {
+            return None;
+        }
+        let inspection = gemcity_audio::inspect_audio_file(&full_path, 56).ok();
+        let tags = gemcity_audio::read_id3_tags(&full_path).unwrap_or_default();
+        let duration_secs = inspection.as_ref().map_or(0.0, |i| i.duration_secs);
+        let peaks = inspection.map_or_else(|| vec![0.18; 56], |i| i.peaks);
+        Some(LoadedInlineAudio {
+            full_path,
+            duration_secs,
+            peaks,
+            tags,
+        })
+    });
+
+    let loaded_opt = loaded.read().clone();
+    let snap = state.playback.read().clone();
+
+    let is_this_active = loaded_opt
+        .as_ref()
+        .is_some_and(|l| snap.active_path.as_ref() == Some(&l.full_path));
+    let is_playing_here = is_this_active && snap.is_playing;
+    let is_paused_here = is_this_active && snap.is_paused;
+
+    let total_secs = loaded_opt.as_ref().map_or_else(
+        || record.as_ref().and_then(|r| r.duration_secs).unwrap_or(0.0),
+        |l| l.duration_secs,
+    );
+    let cur_secs = if is_this_active {
+        snap.position_secs
+    } else {
+        0.0
+    };
+    let progress_ratio = if total_secs > 0.01 {
+        (cur_secs / total_secs).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    // Prefer live ID3 tags directly from the MP3, falling back to vault manifest
+    let provenance = loaded_opt
+        .as_ref()
+        .and_then(|l| l.tags.provenance.clone())
+        .or_else(|| record.as_ref().map(|r| r.provenance.clone()));
+
+    let full_transcript = loaded_opt
+        .as_ref()
+        .map(|l| l.tags.full_text.clone())
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| record.as_ref().map(|r| r.full_text.clone()))
+        .unwrap_or_default();
+
+    let peaks = loaded_opt
+        .as_ref()
+        .map_or_else(|| vec![0.18; 56], |l| l.peaks.clone());
+    let bar_count = peaks.len().max(1);
 
     rsx! {
         div { class: "inline-player-card",
@@ -245,47 +372,170 @@ fn InlineAudioCard(
                     }
                     div { class: "inline-player-path", "{embed.path}" }
                 }
-                div { style: "display: flex; gap: 6px; align-items: center;",
-                    if let Some(ref rec) = record {
+                div { style: "display: flex; gap: 6px; align-items: center; flex-wrap: wrap;",
+                    if let Some(ref prov) = provenance {
                         span { class: "badge badge-accent",
-                            "{rec.provenance.engine_name} · {rec.provenance.voice_name}"
+                            title: "Model: {prov.model_id}",
+                            "{prov.engine_name} · {prov.voice_name}"
                         }
                     }
-                    button {
-                        class: "btn btn-sm btn-primary",
-                        onclick: move |_| {
-                            state.notify(format!(
-                                "Inline playback for `{embed_path}` activates in Phase 2."
-                            ));
-                        },
-                        Icon { kind: IconKind::Play, size: 12 }
-                        "Play"
-                    }
-                    if record.is_some() {
+                    if let Some(ref info) = loaded_opt {
                         button {
-                            class: "btn btn-sm",
+                            class: "btn btn-sm btn-primary",
+                            onclick: {
+                                let path = info.full_path.clone();
+                                let label = embed.label.clone();
+                                let dur = info.duration_secs;
+                                move |_| {
+                                    state.play_or_toggle_audio_file(
+                                        path.clone(),
+                                        label.clone(),
+                                        Some(dur),
+                                    );
+                                }
+                            },
+                            if is_playing_here {
+                                Icon { kind: IconKind::Pause, size: 12 }
+                                "Pause"
+                            } else if is_paused_here {
+                                Icon { kind: IconKind::Play, size: 12 }
+                                "Resume"
+                            } else {
+                                Icon { kind: IconKind::Play, size: 12 }
+                                "Play"
+                            }
+                        }
+                    } else {
+                        span { class: "badge badge-warn", "File not found" }
+                    }
+
+                    if !full_transcript.is_empty() {
+                        button {
+                            class: if *show_transcript.read() { "btn btn-sm active" } else { "btn btn-sm" },
                             onclick: move |_| {
                                 let cur = *show_transcript.read();
                                 show_transcript.set(!cur);
                             },
+                            Icon { kind: IconKind::AlignLeft, size: 12 }
                             if *show_transcript.read() { "Hide Text" } else { "Transcript" }
+                        }
+                    }
+
+                    if loaded_opt.is_some() {
+                        button {
+                            class: if *show_tags.read() { "btn btn-sm active" } else { "btn btn-sm" },
+                            onclick: move |_| {
+                                let cur = *show_tags.read();
+                                show_tags.set(!cur);
+                            },
+                            Icon { kind: IconKind::Tag, size: 12 }
+                            "Tags"
                         }
                     }
                 }
             }
-            div { class: "inline-player-wave",
-                "Waveform scrubber & embedded ID3 USLT transcript viewer"
+
+            // Interactive clickable waveform scrubber
+            div { class: "waveform-bars",
+                for (idx, peak) in peaks.iter().enumerate() {
+                    {
+                        let bar_ratio = (idx as f32 + 0.5) / bar_count as f32;
+                        let played = is_this_active && bar_ratio <= progress_ratio;
+                        let height_pct = (peak * 100.0).clamp(12.0, 100.0);
+                        let seek_secs = (idx as f32 / bar_count as f32) * total_secs;
+                        let loaded_for_seek = loaded_opt.clone();
+                        let label_for_seek = embed.label.clone();
+                        rsx! {
+                            button {
+                                key: "bar-{idx}",
+                                class: "wave-bar-btn",
+                                title: "Seek to {format_mm_ss(seek_secs)}",
+                                onclick: move |_| {
+                                    if let Some(ref info) = loaded_for_seek {
+                                        if !is_this_active {
+                                            state.play_or_toggle_audio_file(
+                                                info.full_path.clone(),
+                                                label_for_seek.clone(),
+                                                Some(info.duration_secs),
+                                            );
+                                        }
+                                        state.seek_playback(seek_secs);
+                                    }
+                                },
+                                div {
+                                    class: if played { "wave-bar-fill played" } else { "wave-bar-fill" },
+                                    style: "height: {height_pct:.0}%;",
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if *show_transcript.read() {
-                if let Some(ref rec) = record {
-                    div {
-                        style: "font-size: 12px; line-height: 1.6; color: var(--text-secondary); background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px; padding: 10px 12px; white-space: pre-wrap;",
-                        "{rec.full_text}"
+
+            div { class: "inline-player-controls",
+                span { class: "inline-player-time",
+                    "{format_mm_ss(cur_secs)} / {format_mm_ss(total_secs)}"
+                }
+                if is_this_active {
+                    div { style: "display: flex; gap: 6px; align-items: center;",
+                        button {
+                            class: "btn btn-sm btn-ghost",
+                            onclick: move |_| state.cycle_playback_speed(),
+                            "{snap.speed:.2}x"
+                        }
+                        button {
+                            class: "btn btn-sm btn-ghost",
+                            onclick: move |_| state.stop_playback(),
+                            Icon { kind: IconKind::Square, size: 11 }
+                            "Stop"
+                        }
+                    }
+                }
+            }
+
+            if *show_transcript.read() && !full_transcript.is_empty() {
+                div { class: "inline-drawer", style: "white-space: pre-wrap;",
+                    "{full_transcript}"
+                }
+            }
+
+            if *show_tags.read() {
+                if let Some(ref info) = loaded_opt {
+                    div { class: "inline-drawer",
+                        div { class: "inline-meta-grid",
+                            if !info.tags.title.is_empty() {
+                                div { span { class: "inline-meta-key", "Title:" } "{info.tags.title}" }
+                            }
+                            if !info.tags.artist.is_empty() {
+                                div { span { class: "inline-meta-key", "Artist:" } "{info.tags.artist}" }
+                            }
+                            if !info.tags.album.is_empty() {
+                                div { span { class: "inline-meta-key", "Album:" } "{info.tags.album}" }
+                            }
+                            if !info.tags.genre.is_empty() {
+                                div { span { class: "inline-meta-key", "Genre:" } "{info.tags.genre}" }
+                            }
+                            if let Some(ref prov) = info.tags.provenance {
+                                div { span { class: "inline-meta-key", "Engine:" } "{prov.engine_name}" }
+                                div { span { class: "inline-meta-key", "Model:" } "{prov.model_id}" }
+                                div { span { class: "inline-meta-key", "Voice:" } "{prov.voice_name} ({prov.speed:.2}x)" }
+                            }
+                            for (k, v) in &info.tags.custom_tags {
+                                div { key: "tag-{k}", span { class: "inline-meta-key", "{k}:" } "{v}" }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+fn format_mm_ss(secs: f32) -> String {
+    let total = secs.max(0.0).round() as u32;
+    let mins = total / 60;
+    let rem = total % 60;
+    format!("{mins}:{rem:02}")
 }
 
 async fn read_editor_selection() -> String {

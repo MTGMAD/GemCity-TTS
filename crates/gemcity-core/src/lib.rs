@@ -10,8 +10,8 @@ pub mod vault;
 pub use error::{CoreError, Result};
 pub use manifest::{AudioExportRecord, TtsProvenance, VaultManifest};
 pub use markdown::{
-    AudioEmbed, DocumentStats, MarkdownBlock, extract_audio_embeds, markdown_to_tts_text,
-    render_markdown_html, split_markdown_blocks,
+    AudioEmbed, DocumentStats, MarkdownBlock, extract_audio_embeds, format_audio_embed,
+    markdown_to_tts_text, render_markdown_html, split_markdown_blocks,
 };
 pub use settings::{AppSettings, CpuProfile, EditorViewMode, ThemeMode};
 pub use vault::{Vault, VaultEntry, VaultEntryKind, VaultSortOrder};

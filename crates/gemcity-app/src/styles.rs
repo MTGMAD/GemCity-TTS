@@ -1081,6 +1081,134 @@ input[type="range"] {
     max-width: 420px;
 }
 
+/* Interactive Inline Audio Waveform Scrubber & Drawers */
+.waveform-bars {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 36px;
+    padding: 4px 6px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    cursor: pointer;
+}
+
+.wave-bar-btn {
+    flex: 1;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.wave-bar-fill {
+    width: 100%;
+    min-height: 3px;
+    border-radius: 2px;
+    background: var(--border-strong);
+    transition: background 0.1s ease, transform 0.1s ease;
+}
+
+.wave-bar-fill.played {
+    background: var(--accent);
+}
+
+.wave-bar-btn:hover .wave-bar-fill {
+    background: var(--accent-hover);
+    transform: scaleY(1.12);
+}
+
+.inline-player-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.inline-player-time {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.inline-drawer {
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+}
+
+.inline-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 14px;
+    font-size: 11.5px;
+}
+
+.inline-meta-key {
+    color: var(--text-muted);
+    margin-right: 6px;
+}
+
+/* Bottom Now Playing Mini Transport Bar */
+.transport-bar {
+    height: 36px;
+    padding: 0 12px;
+    background: var(--bg-elevated);
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-shrink: 0;
+}
+
+.transport-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 180px;
+}
+
+.transport-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-primary);
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.transport-progress {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.transport-track {
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--border-strong);
+    overflow: hidden;
+}
+
+.transport-track-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.1s linear;
+}
+
 /* Minimal Scrollbars */
 ::-webkit-scrollbar {
     width: 6px;

@@ -261,25 +261,39 @@ pub fn TtsSidebar() -> Element {
                 // Synthesize / Export Actions
                 div { class: "studio-section",
                     div { class: "studio-label", "Output" }
-                    button {
-                        class: "btn btn-primary",
-                        style: "width: 100%; padding: 8px 12px;",
-                        onclick: move |_| {
-                            let selected = state.selected_text.read().clone();
-                            let raw = if selected.trim().is_empty() {
-                                state.editor_content.read().clone()
-                            } else {
-                                selected
-                            };
-                            let spoken = gemcity_core::markdown_to_tts_text(&raw);
-                            let words = spoken.split_whitespace().count();
-                            let engine_id = state.settings.read().active_engine_id.clone();
-                            state.notify(format!(
-                                "Prepared {words} words for CPU Read Aloud ({engine_id}) — audio engine wires up in Phases 2–3."
-                            ));
-                        },
-                        Icon { kind: IconKind::Play, size: 13 }
-                        "Read Aloud"
+                    {
+                        let is_active = {
+                            let p = state.playback.read();
+                            p.is_playing || p.is_paused
+                        };
+                        rsx! {
+                            div { style: "display: flex; gap: 6px;",
+                                button {
+                                    class: "btn btn-primary",
+                                    style: "flex: 1; padding: 8px 12px;",
+                                    onclick: move |_| {
+                                        let selected = state.selected_text.read().clone();
+                                        let raw = if selected.trim().is_empty() {
+                                            state.editor_content.read().clone()
+                                        } else {
+                                            selected
+                                        };
+                                        state.read_aloud(&raw);
+                                    },
+                                    Icon { kind: IconKind::Play, size: 13 }
+                                    "Read Aloud"
+                                }
+                                if is_active {
+                                    button {
+                                        class: "btn",
+                                        style: "padding: 8px 10px;",
+                                        title: "Stop playback",
+                                        onclick: move |_| state.stop_playback(),
+                                        Icon { kind: IconKind::Square, size: 12 }
+                                    }
+                                }
+                            }
+                        }
                     }
                     button {
                         class: "btn",

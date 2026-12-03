@@ -9,7 +9,7 @@ use gemcity_core::ThemeMode;
 use tracing_subscriber::EnvFilter;
 
 use crate::components::context_menu::{DeleteConfirmModal, EditorContextMenu, VaultContextMenu};
-use crate::components::editor_pane::{EditorPane, StatusBar};
+use crate::components::editor_pane::{EditorPane, StatusBar, TransportBar};
 use crate::components::mp3_tag_modal::Mp3TagModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::top_bar::TopBar;
@@ -38,6 +38,21 @@ fn main() {
 #[component]
 fn App() -> Element {
     let mut state = use_context_provider(AppState::init);
+
+    // Lightweight playback poll task — updates UI playhead smoothly when audio is active
+    use_future(move || async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            let snap = state.audio_player.read().snapshot();
+            if *state.playback.read() != snap {
+                if let Some(ref err) = snap.last_error {
+                    state.notify(err.clone());
+                }
+                state.playback.set(snap);
+            }
+        }
+    });
+
     let settings = state.settings.read().clone();
     let toast = state.toast_message.read().clone();
 
@@ -61,6 +76,7 @@ fn App() -> Element {
                 }
             }
 
+            TransportBar {}
             StatusBar {}
 
             EditorContextMenu {}
@@ -88,8 +104,8 @@ fn App() -> Element {
 mod tests {
     use super::*;
 
-    #[test]
-    fn app_renders_without_panicking() {
+    #[tokio::test]
+    async fn app_renders_without_panicking() {
         let mut dom = VirtualDom::new(App);
         dom.rebuild_in_place();
     }

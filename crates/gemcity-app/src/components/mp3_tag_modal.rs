@@ -287,6 +287,65 @@ pub fn Mp3TagModal() -> Element {
                         }
                     }
 
+                    // Optional Cover Art (APIC)
+                    div { class: "studio-section",
+                        div { class: "studio-label", "Cover Art (ID3 APIC)" }
+                        div { style: "display: flex; align-items: center; gap: 8px;",
+                            button {
+                                class: "btn btn-sm",
+                                onclick: move |_| {
+                                    if let Some(img_path) = rfd::FileDialog::new()
+                                        .set_title("Choose Cover Art Image")
+                                        .add_filter("Images", &["png", "jpg", "jpeg"])
+                                        .pick_file()
+                                        && let Ok(bytes) = std::fs::read(&img_path)
+                                    {
+                                        let mime = if img_path
+                                            .extension()
+                                            .and_then(|e| e.to_str())
+                                            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                                        {
+                                            "image/png"
+                                        } else {
+                                            "image/jpeg"
+                                        }
+                                        .to_string();
+                                        let label = img_path.file_name().map_or_else(
+                                            || "cover".to_string(),
+                                            |n| n.to_string_lossy().into_owned(),
+                                        );
+                                        if let Some(ref mut d) = *state.mp3_dialog.write() {
+                                            d.metadata.cover_art = Some(gemcity_audio::CoverArt {
+                                                mime_type: mime,
+                                                data: bytes,
+                                            });
+                                            d.cover_art_label = Some(label);
+                                        }
+                                    }
+                                },
+                                Icon { kind: IconKind::Image, size: 13 }
+                                "Choose Image..."
+                            }
+                            if let Some(ref lbl) = dialog.cover_art_label {
+                                span { class: "badge", "{lbl}" }
+                                button {
+                                    class: "btn btn-sm btn-ghost",
+                                    onclick: move |_| {
+                                        if let Some(ref mut d) = *state.mp3_dialog.write() {
+                                            d.metadata.cover_art = None;
+                                            d.cover_art_label = None;
+                                        }
+                                    },
+                                    "Remove"
+                                }
+                            } else {
+                                span { style: "font-size: 11.5px; color: var(--text-muted);",
+                                    "Optional PNG or JPEG cover embedded in MP3"
+                                }
+                            }
+                        }
+                    }
+
                     // Full Embedded Transcript Text (USLT)
                     div { class: "studio-section",
                         div { class: "studio-label",
@@ -308,7 +367,7 @@ pub fn Mp3TagModal() -> Element {
 
                 div { class: "modal-footer",
                     span { style: "font-size: 11.5px; color: var(--text-muted);",
-                        "MP3 encoding & ID3v2 binary writing wires in during Phase 2."
+                        "Encodes MP3 via LAME with ID3v2.3 tags, USLT transcript & TTS provenance."
                     }
                     div { style: "display: flex; gap: 8px;",
                         button {
@@ -318,13 +377,7 @@ pub fn Mp3TagModal() -> Element {
                         }
                         button {
                             class: "btn btn-primary",
-                            onclick: move |_| {
-                                let out = dialog.output_path.clone();
-                                state.mp3_dialog.set(None);
-                                state.notify(format!(
-                                    "MP3 tag payload validated for `{out}` — ready for Phase 2 LAME + ID3v2 export."
-                                ));
-                            },
+                            onclick: move |_| state.export_mp3_now(),
                             Icon { kind: IconKind::Download, size: 13 }
                             "Export MP3"
                         }

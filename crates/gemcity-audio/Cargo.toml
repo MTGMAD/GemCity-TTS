@@ -11,5 +11,12 @@ workspace = true
 [dependencies]
 chrono.workspace = true
 gemcity-core.workspace = true
+id3.workspace = true
+mp3lame-encoder.workspace = true
+rodio.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

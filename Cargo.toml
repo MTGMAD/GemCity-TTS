@@ -35,8 +35,14 @@ gemcity-core = { path = "crates/gemcity-core" }
 gemcity-audio = { path = "crates/gemcity-audio" }
 gemcity-tts = { path = "crates/gemcity-tts" }
 
-# Async trait support
+# Async runtime & traits
+tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "sync", "time"] }
 async-trait = "0.1"
+
+# Audio encoding, ID3v2 tagging, and playback
+mp3lame-encoder = "0.3"
+id3 = "1.17"
+rodio = { version = "0.23", default-features = false, features = ["playback", "mp3", "wav", "flac", "vorbis"] }
 
 # Serialization & config
 serde = { version = "1.0", features = ["derive"] }

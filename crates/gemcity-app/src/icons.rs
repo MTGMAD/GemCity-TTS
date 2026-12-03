@@ -34,6 +34,10 @@ pub enum IconKind {
     Save,
     Tag,
     Upload,
+    Pause,
+    Square,
+    Image,
+    AlignLeft,
 }
 
 #[component]
@@ -203,6 +207,23 @@ pub fn Icon(
                     path { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }
                     polyline { points: "17 8 12 3 7 8" }
                     line { x1: "12", x2: "12", y1: "3", y2: "15" }
+                },
+                IconKind::Pause => rsx! {
+                    rect { x: "6", y: "4", width: "4", height: "16", rx: "1" }
+                    rect { x: "14", y: "4", width: "4", height: "16", rx: "1" }
+                },
+                IconKind::Square => rsx! {
+                    rect { x: "5", y: "5", width: "14", height: "14", rx: "2" }
+                },
+                IconKind::Image => rsx! {
+                    rect { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2" }
+                    circle { cx: "9", cy: "9", r: "2" }
+                    path { d: "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" }
+                },
+                IconKind::AlignLeft => rsx! {
+                    line { x1: "21", x2: "3", y1: "6", y2: "6" }
+                    line { x1: "15", x2: "3", y1: "12", y2: "12" }
+                    line { x1: "17", x2: "3", y1: "18", y2: "18" }
                 },
             }
         }
