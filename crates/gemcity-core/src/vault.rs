@@ -4,6 +4,14 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::{CoreError, Result};
 
+/// Sorting mode for the vault file explorer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VaultSortOrder {
+    #[default]
+    NameAsc,
+    NameDesc,
+}
+
 /// Distinguishes folders, Markdown notes, and audio files inside a vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VaultEntryKind {
@@ -116,7 +124,24 @@ Eli smiled without looking up from the glowing oscilloscope. [chuckle] "Trust me
 
     /// Recursively scans the vault directory into a sorted tree (folders first, then files).
     pub fn list_tree(&self) -> Result<Vec<VaultEntry>> {
-        Self::scan_dir(&self.root, "")
+        self.list_tree_sorted(VaultSortOrder::NameAsc)
+    }
+
+    /// Recursively scans the vault directory with explicit sort ordering.
+    pub fn list_tree_sorted(&self, sort: VaultSortOrder) -> Result<Vec<VaultEntry>> {
+        Self::scan_dir(&self.root, "", sort)
+    }
+
+    /// Collects all folder relative paths in a tree (for Expand All).
+    pub fn collect_folder_paths(entries: &[VaultEntry]) -> Vec<String> {
+        let mut out = Vec::new();
+        for entry in entries {
+            if entry.kind == VaultEntryKind::Folder {
+                out.push(entry.rel_path.clone());
+                out.extend(Self::collect_folder_paths(&entry.children));
+            }
+        }
+        out
     }
 
     /// Returns a filtered copy of the tree matching a case-insensitive substring query.
@@ -146,7 +171,7 @@ Eli smiled without looking up from the glowing oscilloscope. [chuckle] "Trust me
         out
     }
 
-    fn scan_dir(dir: &Path, rel_prefix: &str) -> Result<Vec<VaultEntry>> {
+    fn scan_dir(dir: &Path, rel_prefix: &str, sort: VaultSortOrder) -> Result<Vec<VaultEntry>> {
         let read_dir = fs::read_dir(dir).map_err(|source| CoreError::Io {
             path: dir.to_path_buf(),
             source,
@@ -175,7 +200,7 @@ Eli smiled without looking up from the glowing oscilloscope. [chuckle] "Trust me
             };
 
             if file_type.is_dir() {
-                let children = Self::scan_dir(&path, &rel_path)?;
+                let children = Self::scan_dir(&path, &rel_path, sort)?;
                 entries.push(VaultEntry {
                     name,
                     rel_path,
@@ -199,9 +224,13 @@ Eli smiled without looking up from the glowing oscilloscope. [chuckle] "Trust me
         entries.sort_by(|a, b| {
             let a_folder = a.kind == VaultEntryKind::Folder;
             let b_folder = b.kind == VaultEntryKind::Folder;
-            b_folder
-                .cmp(&a_folder)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            b_folder.cmp(&a_folder).then_with(|| {
+                let cmp = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+                match sort {
+                    VaultSortOrder::NameAsc => cmp,
+                    VaultSortOrder::NameDesc => cmp.reverse(),
+                }
+            })
         });
         Ok(entries)
     }
@@ -250,6 +279,61 @@ Eli smiled without looking up from the glowing oscilloscope. [chuckle] "Trust me
         Ok(normalized)
     }
 
+    /// Instantly creates `Untitled.md` (or `Untitled 1.md`, `Untitled 2.md`, ...) inside
+    /// `parent_folder` (or the vault root if `None`), matching Obsidian / Noteriv UX.
+    pub fn create_untitled_note(&self, parent_folder: Option<&str>) -> Result<String> {
+        let prefix = parent_folder
+            .map(|p| p.trim().trim_matches(['/', '\\']))
+            .filter(|p| !p.is_empty());
+
+        for idx in 0usize..10_000 {
+            let name = if idx == 0 {
+                "Untitled.md".to_string()
+            } else {
+                format!("Untitled {idx}.md")
+            };
+            let rel = match prefix {
+                Some(dir) => format!("{dir}/{name}"),
+                None => name,
+            };
+            let full = self.resolve_safe(&rel)?;
+            if !full.exists() {
+                self.write_note(&rel, "")?;
+                return Ok(rel);
+            }
+        }
+        Err(CoreError::InvalidName(
+            "could not allocate untitled note name".into(),
+        ))
+    }
+
+    /// Instantly creates `New Folder` (or `New Folder 1`, ...) inside `parent_folder` or root.
+    pub fn create_untitled_folder(&self, parent_folder: Option<&str>) -> Result<String> {
+        let prefix = parent_folder
+            .map(|p| p.trim().trim_matches(['/', '\\']))
+            .filter(|p| !p.is_empty());
+
+        for idx in 0usize..10_000 {
+            let name = if idx == 0 {
+                "New Folder".to_string()
+            } else {
+                format!("New Folder {idx}")
+            };
+            let rel = match prefix {
+                Some(dir) => format!("{dir}/{name}"),
+                None => name,
+            };
+            let full = self.resolve_safe(&rel)?;
+            if !full.exists() {
+                fs::create_dir_all(&full).map_err(|source| CoreError::Io { path: full, source })?;
+                return Ok(rel);
+            }
+        }
+        Err(CoreError::InvalidName(
+            "could not allocate untitled folder name".into(),
+        ))
+    }
+
     pub fn create_folder(&self, rel_path: &str) -> Result<String> {
         let cleaned = rel_path.trim().trim_matches(['/', '\\']).to_string();
         let full = self.resolve_safe(&cleaned)?;
@@ -266,6 +350,9 @@ Eli smiled without looking up from the glowing oscilloscope. [chuckle] "Trust me
             return Err(CoreError::NotFound(from_full));
         }
         let cleaned_to = to_rel.trim().trim_matches(['/', '\\']).to_string();
+        if cleaned_to == from_rel.trim().trim_matches(['/', '\\']) {
+            return Ok(cleaned_to);
+        }
         let to_full = self.resolve_safe(&cleaned_to)?;
         if to_full.exists() {
             return Err(CoreError::AlreadyExists(to_full));
@@ -281,6 +368,95 @@ Eli smiled without looking up from the glowing oscilloscope. [chuckle] "Trust me
             source,
         })?;
         Ok(cleaned_to)
+    }
+
+    /// Renames a file or folder in place (keeping its current parent directory).
+    /// For Markdown files, automatically preserves `.md` when omitted by the user.
+    pub fn rename_in_place(&self, rel_path: &str, new_name: &str) -> Result<String> {
+        let clean_name = new_name.trim().trim_matches(['/', '\\']);
+        if clean_name.is_empty() || clean_name.contains(['/', '\\']) {
+            return Err(CoreError::InvalidName(new_name.to_string()));
+        }
+        let from_full = self.resolve_safe(rel_path)?;
+        let is_md = from_full.is_file()
+            && from_full
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+        let final_name = if is_md && Path::new(clean_name).extension().is_none() {
+            format!("{clean_name}.md")
+        } else {
+            clean_name.to_string()
+        };
+        let parent_rel = rel_path.rsplit_once('/').map(|(dir, _)| dir);
+        let target_rel = match parent_rel {
+            Some(dir) if !dir.is_empty() => format!("{dir}/{final_name}"),
+            _ => final_name,
+        };
+        self.rename_entry(rel_path, &target_rel)
+    }
+
+    /// Duplicates a note into the same folder with a ` Copy` suffix.
+    pub fn duplicate_note(&self, rel_path: &str) -> Result<String> {
+        let content = self.read_note(rel_path)?;
+        let path = Path::new(rel_path);
+        let stem = path
+            .file_stem()
+            .map_or_else(|| "Note".to_string(), |s| s.to_string_lossy().into_owned());
+        let ext = path
+            .extension()
+            .map_or_else(|| "md".to_string(), |e| e.to_string_lossy().into_owned());
+        let parent = rel_path.rsplit_once('/').map(|(dir, _)| dir);
+
+        for idx in 0usize..1000 {
+            let candidate_name = if idx == 0 {
+                format!("{stem} Copy.{ext}")
+            } else {
+                format!("{stem} Copy {idx}.{ext}")
+            };
+            let candidate_rel = match parent {
+                Some(dir) if !dir.is_empty() => format!("{dir}/{candidate_name}"),
+                _ => candidate_name,
+            };
+            let full = self.resolve_safe(&candidate_rel)?;
+            if !full.exists() {
+                self.write_note(&candidate_rel, &content)?;
+                return Ok(candidate_rel);
+            }
+        }
+        Err(CoreError::InvalidName("could not duplicate note".into()))
+    }
+
+    /// Moves a file or folder into `dest_folder` (or the vault root when `None`),
+    /// preventing moving a folder into itself or one of its descendants.
+    pub fn move_entry(&self, from_rel: &str, dest_folder: Option<&str>) -> Result<String> {
+        let from_norm = from_rel.trim().trim_matches(['/', '\\']);
+        let dest_norm = dest_folder
+            .map(|d| d.trim().trim_matches(['/', '\\']))
+            .filter(|d| !d.is_empty());
+
+        if let Some(dest) = dest_norm
+            && (dest == from_norm || dest.starts_with(&format!("{from_norm}/")))
+        {
+            return Err(CoreError::InvalidName(
+                "cannot move a folder into itself".into(),
+            ));
+        }
+
+        let file_name = from_norm
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| CoreError::InvalidName(from_rel.to_string()))?;
+
+        let target_rel = match dest_norm {
+            Some(dir) => format!("{dir}/{file_name}"),
+            None => file_name.to_string(),
+        };
+        if target_rel == from_norm {
+            return Ok(target_rel);
+        }
+        self.rename_entry(from_norm, &target_rel)
     }
 
     pub fn delete_entry(&self, rel_path: &str) -> Result<()> {
@@ -402,5 +578,40 @@ mod tests {
         vault.ensure_starter_content().expect("starter content");
         let first = vault.first_markdown_note().expect("first note");
         assert_eq!(first.as_deref(), Some("Welcome.md"));
+    }
+
+    #[test]
+    fn obsidian_style_create_rename_duplicate_and_move() {
+        let dir = tempdir().expect("tempdir");
+        let vault = Vault::open_or_create(dir.path()).expect("open vault");
+
+        let n1 = vault.create_untitled_note(None).expect("n1");
+        let n2 = vault.create_untitled_note(None).expect("n2");
+        assert_eq!(n1, "Untitled.md");
+        assert_eq!(n2, "Untitled 1.md");
+
+        let f1 = vault.create_untitled_folder(None).expect("f1");
+        let f2 = vault.create_untitled_folder(None).expect("f2");
+        assert_eq!(f1, "New Folder");
+        assert_eq!(f2, "New Folder 1");
+
+        let renamed_folder = vault.rename_in_place(&f1, "Chapters").expect("rename folder");
+        assert_eq!(renamed_folder, "Chapters");
+
+        let moved = vault
+            .move_entry(&n1, Some(&renamed_folder))
+            .expect("move note into folder");
+        assert_eq!(moved, "Chapters/Untitled.md");
+
+        let renamed_note = vault
+            .rename_in_place(&moved, "Opening Scene")
+            .expect("rename note keeping .md");
+        assert_eq!(renamed_note, "Chapters/Opening Scene.md");
+
+        let dup = vault.duplicate_note(&renamed_note).expect("duplicate note");
+        assert_eq!(dup, "Chapters/Opening Scene Copy.md");
+
+        // Guard against moving a folder into itself
+        assert!(vault.move_entry(&renamed_folder, Some(&renamed_folder)).is_err());
     }
 }

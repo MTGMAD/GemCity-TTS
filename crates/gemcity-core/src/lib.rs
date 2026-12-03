@@ -14,4 +14,4 @@ pub use markdown::{
     render_markdown_html, split_markdown_blocks,
 };
 pub use settings::{AppSettings, CpuProfile, EditorViewMode, ThemeMode};
-pub use vault::{Vault, VaultEntry, VaultEntryKind};
+pub use vault::{Vault, VaultEntry, VaultEntryKind, VaultSortOrder};

@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+use crate::icons::{Icon, IconKind};
 use crate::state::AppState;
 
 #[component]
@@ -26,21 +27,21 @@ pub fn Mp3TagModal() -> Element {
 
                 div { class: "modal-header",
                     div {
-                        h2 { "Export to MP3 & ID3v2 Tag Editor" }
-                        div { style: "font-size: 12px; color: var(--text-secondary); margin-top: 2px;",
-                            "Embeds full transcript (USLT) + TTS Engine/Model/Voice provenance (TXXX)"
+                        h2 { "Export MP3 & ID3v2 Tags" }
+                        div { style: "font-size: 11.5px; color: var(--text-muted); margin-top: 2px;",
+                            "Embeds full transcript (USLT) and TTS Engine/Model/Voice provenance (TXXX)"
                         }
                     }
                     button {
-                        class: "icon-btn",
+                        class: "ghost-icon-btn",
                         onclick: move |_| state.mp3_dialog.set(None),
-                        "✕"
+                        Icon { kind: IconKind::X, size: 15 }
                     }
                 }
 
                 div { class: "modal-body",
                     // Save destination
-                    div { class: "studio-card",
+                    div { class: "studio-section",
                         div { class: "studio-label", "Output File Destination" }
                         div { style: "display: flex; gap: 8px;",
                             input {
@@ -81,7 +82,7 @@ pub fn Mp3TagModal() -> Element {
                         }
 
                         label {
-                            style: "display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer;",
+                            style: "display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); cursor: pointer;",
                             input {
                                 r#type: "checkbox",
                                 checked: dialog.insert_inline_player,
@@ -96,18 +97,18 @@ pub fn Mp3TagModal() -> Element {
                     }
 
                     // Tracked TTS Provenance
-                    div { class: "studio-card",
+                    div { class: "studio-section",
                         div { class: "studio-label",
-                            span { "Tracked TTS Provenance (TXXX Frames)" }
-                            span { class: "pill pill-accent", "Auto-Tracked" }
+                            span { "Tracked TTS Provenance (TXXX)" }
+                            span { class: "badge badge-accent", "Auto-Tracked" }
                         }
-                        div { style: "font-size: 12.5px; font-family: var(--font-mono); color: var(--text-primary);",
+                        div { style: "font-size: 12px; font-family: var(--font-mono); color: var(--text-primary);",
                             "{provenance_summary}"
                         }
                     }
 
                     // Common ID3v2 Tags
-                    div { class: "studio-card",
+                    div { class: "studio-section",
                         div { class: "studio-label", "Standard ID3v2 Tags" }
                         div { class: "form-grid-2",
                             div { class: "field-group",
@@ -227,28 +228,29 @@ pub fn Mp3TagModal() -> Element {
                     }
 
                     // Additional Custom TXXX Tags
-                    div { class: "studio-card",
+                    div { class: "studio-section",
                         div { class: "studio-label", "Additional Custom Tags (TXXX)" }
                         for (k, v) in meta.custom_tags.clone() {
                             div {
                                 key: "{k}",
-                                style: "display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 4px 8px; background: var(--bg-input); border-radius: 6px; border: 1px solid var(--border);",
+                                style: "display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 4px 8px; background: var(--bg-input); border-radius: 5px; border: 1px solid var(--border);",
                                 span { style: "font-family: var(--font-mono);", "{k} = {v}" }
                                 button {
-                                    class: "mini-action",
+                                    class: "ghost-icon-btn",
+                                    style: "width: 22px; height: 22px;",
                                     onclick: move |_| {
                                         if let Some(ref mut d) = *state.mp3_dialog.write() {
                                             d.metadata.custom_tags.remove(&k);
                                         }
                                     },
-                                    "✕"
+                                    Icon { kind: IconKind::X, size: 12 }
                                 }
                             }
                         }
                         div { style: "display: flex; gap: 8px;",
                             input {
                                 class: "input",
-                                placeholder: "Tag key (e.g. SERIES, CHAPTER)",
+                                placeholder: "Key (e.g. SERIES, CHAPTER)",
                                 value: "{dialog.new_custom_key}",
                                 oninput: move |evt| {
                                     if let Some(ref mut d) = *state.mp3_dialog.write() {
@@ -258,7 +260,7 @@ pub fn Mp3TagModal() -> Element {
                             }
                             input {
                                 class: "input",
-                                placeholder: "Tag value",
+                                placeholder: "Value",
                                 value: "{dialog.new_custom_value}",
                                 oninput: move |evt| {
                                     if let Some(ref mut d) = *state.mp3_dialog.write() {
@@ -268,6 +270,7 @@ pub fn Mp3TagModal() -> Element {
                             }
                             button {
                                 class: "btn",
+                                style: "white-space: nowrap;",
                                 onclick: move |_| {
                                     if let Some(ref mut d) = *state.mp3_dialog.write() {
                                         let k = d.new_custom_key.trim().to_string();
@@ -279,16 +282,16 @@ pub fn Mp3TagModal() -> Element {
                                         }
                                     }
                                 },
-                                "+ Add"
+                                "Add"
                             }
                         }
                     }
 
                     // Full Embedded Transcript Text (USLT)
-                    div { class: "studio-card",
+                    div { class: "studio-section",
                         div { class: "studio-label",
                             span { "Embedded Full Transcript (ID3 USLT)" }
-                            span { class: "pill", "{meta.full_text.chars().count()} chars" }
+                            span { class: "badge", "{meta.full_text.chars().count()} chars" }
                         }
                         textarea {
                             class: "textarea",
@@ -304,7 +307,7 @@ pub fn Mp3TagModal() -> Element {
                 }
 
                 div { class: "modal-footer",
-                    span { style: "font-size: 12px; color: var(--text-muted);",
+                    span { style: "font-size: 11.5px; color: var(--text-muted);",
                         "MP3 encoding & ID3v2 binary writing wires in during Phase 2."
                     }
                     div { style: "display: flex; gap: 8px;",
@@ -322,6 +325,7 @@ pub fn Mp3TagModal() -> Element {
                                     "MP3 tag payload validated for `{out}` — ready for Phase 2 LAME + ID3v2 export."
                                 ));
                             },
+                            Icon { kind: IconKind::Download, size: 13 }
                             "Export MP3"
                         }
                     }

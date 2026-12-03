@@ -1,4 +1,5 @@
 mod components;
+mod icons;
 mod state;
 mod styles;
 
@@ -7,13 +8,14 @@ use dioxus::prelude::*;
 use gemcity_core::ThemeMode;
 use tracing_subscriber::EnvFilter;
 
-use crate::components::context_menu::EditorContextMenu;
-use crate::components::editor_pane::EditorPane;
+use crate::components::context_menu::{DeleteConfirmModal, EditorContextMenu, VaultContextMenu};
+use crate::components::editor_pane::{EditorPane, StatusBar};
 use crate::components::mp3_tag_modal::Mp3TagModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::top_bar::TopBar;
 use crate::components::tts_sidebar::TtsSidebar;
 use crate::components::vault_sidebar::VaultSidebar;
+use crate::icons::{Icon, IconKind};
 use crate::state::AppState;
 use crate::styles::APP_CSS;
 
@@ -25,7 +27,7 @@ fn main() {
         .init();
 
     let window = WindowBuilder::new()
-        .with_title("GemCity-TTS — Local Markdown & CPU TTS Studio")
+        .with_title("GemCity-TTS")
         .with_inner_size(LogicalSize::new(1380.0, 860.0))
         .with_min_inner_size(LogicalSize::new(920.0, 600.0));
 
@@ -59,7 +61,11 @@ fn App() -> Element {
                 }
             }
 
+            StatusBar {}
+
             EditorContextMenu {}
+            VaultContextMenu {}
+            DeleteConfirmModal {}
             Mp3TagModal {}
             SettingsModal {}
 
@@ -67,9 +73,10 @@ fn App() -> Element {
                 div { class: "toast-banner",
                     span { "{msg}" }
                     button {
-                        class: "mini-action",
+                        class: "ghost-icon-btn",
+                        style: "width: 22px; height: 22px;",
                         onclick: move |_| state.toast_message.set(None),
-                        "✕"
+                        Icon { kind: IconKind::X, size: 12 }
                     }
                 }
             }

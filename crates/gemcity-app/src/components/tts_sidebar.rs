@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 use gemcity_tts::InstallStatus;
 
+use crate::icons::{Icon, IconKind};
 use crate::state::{AppState, SettingsTab};
 
 #[component]
@@ -31,32 +32,32 @@ pub fn TtsSidebar() -> Element {
             div { class: "sidebar-header",
                 span { class: "sidebar-title", "TTS Studio" }
                 button {
-                    class: "btn btn-sm",
+                    class: "btn btn-sm btn-ghost",
                     onclick: move |_| {
                         state.settings_tab.set(SettingsTab::Engines);
                         state.settings_open.set(true);
                     },
-                    "Install Models"
+                    Icon { kind: IconKind::Download, size: 13 }
+                    "Models"
                 }
             }
 
             div { class: "tts-scroll",
-                // Engine & Model Selection Card
-                div { class: "studio-card",
+                // Engine & Voice Selection
+                div { class: "studio-section",
                     div { class: "studio-label",
-                        span { "Local TTS Engine" }
+                        span { "Engine" }
                         match active_status {
-                            InstallStatus::Installed => rsx! { span { class: "pill pill-cpu", "Ready" } },
+                            InstallStatus::Installed => rsx! { span { class: "badge badge-cpu", "Ready" } },
                             InstallStatus::Installing { progress_pct, .. } => rsx! {
-                                span { class: "pill pill-accent", "Installing {progress_pct}%" }
+                                span { class: "badge badge-accent", "Installing {progress_pct}%" }
                             },
-                            InstallStatus::NotInstalled => rsx! { span { class: "pill pill-warn", "Not Installed" } },
-                            InstallStatus::Error(_) => rsx! { span { class: "pill", "Error" } },
+                            InstallStatus::NotInstalled => rsx! { span { class: "badge badge-warn", "Not Installed" } },
+                            InstallStatus::Error(_) => rsx! { span { class: "badge", "Error" } },
                         }
                     }
 
                     div { class: "field-group",
-                        label { class: "field-label", "Engine" }
                         select {
                             class: "select",
                             value: "{settings.active_engine_id}",
@@ -86,17 +87,17 @@ pub fn TtsSidebar() -> Element {
                     }
 
                     if let Some(ref engine) = active_engine {
-                        div { style: "display: flex; flex-wrap: wrap; gap: 6px;",
-                            span { class: "pill pill-cpu", "{engine.runtime_kind.badge_label()}" }
+                        div { style: "display: flex; flex-wrap: wrap; gap: 5px;",
+                            span { class: "badge badge-cpu", "{engine.runtime_kind.badge_label()}" }
                             if engine.capabilities.streaming {
-                                span { class: "pill pill-accent", "Streaming" }
+                                span { class: "badge", "Streaming" }
                             }
                             if engine.capabilities.zero_shot_voice_cloning {
-                                span { class: "pill", "Voice Cloning" }
+                                span { class: "badge", "Cloning" }
                             }
                         }
 
-                        div { style: "font-size: 11.5px; color: var(--text-secondary); line-height: 1.45;",
+                        div { style: "font-size: 11px; color: var(--text-muted); line-height: 1.45;",
                             "{engine.cpu_performance_summary}"
                         }
 
@@ -142,14 +143,17 @@ pub fn TtsSidebar() -> Element {
                     }
                 }
 
-                // Voice Parameters & Cloning Card
+                // Voice Parameters & Cloning
                 if let Some(ref engine) = active_engine {
-                    div { class: "studio-card",
-                        div { class: "studio-label", "Delivery & Expression" }
+                    div { class: "studio-section",
+                        div { class: "studio-label",
+                            span { "Delivery" }
+                            Icon { kind: IconKind::Sliders, size: 12 }
+                        }
 
                         div { class: "field-group",
                             div { class: "field-label",
-                                span { "Speaking Speed" }
+                                span { "Speed" }
                                 strong { "{settings.default_speed:.2}x" }
                             }
                             input {
@@ -191,7 +195,7 @@ pub fn TtsSidebar() -> Element {
 
                         if !engine.capabilities.paralinguistic_tags.is_empty() {
                             div { class: "field-group",
-                                div { class: "field-label", "Insert Emotion Tag" }
+                                div { class: "field-label", "Emotion Tags" }
                                 div { class: "chip-row",
                                     for tag in engine.capabilities.paralinguistic_tags.clone() {
                                         button {
@@ -215,7 +219,7 @@ pub fn TtsSidebar() -> Element {
 
                         if engine.capabilities.zero_shot_voice_cloning {
                             div { class: "field-group",
-                                div { class: "field-label", "Voice Clone Clip (5s WAV)" }
+                                div { class: "field-label", "Reference Voice (5s WAV)" }
                                 div { style: "display: flex; gap: 6px; align-items: center;",
                                     button {
                                         class: "btn btn-sm",
@@ -228,11 +232,12 @@ pub fn TtsSidebar() -> Element {
                                                 state.reference_audio_path.set(Some(file));
                                             }
                                         },
-                                        "Choose WAV..."
+                                        Icon { kind: IconKind::Upload, size: 12 }
+                                        "Choose Clip"
                                     }
                                     if ref_audio.is_some() {
                                         button {
-                                            class: "btn btn-sm",
+                                            class: "btn btn-sm btn-ghost",
                                             onclick: move |_| state.reference_audio_path.set(None),
                                             "Clear"
                                         }
@@ -253,12 +258,12 @@ pub fn TtsSidebar() -> Element {
                     }
                 }
 
-                // Actions Card
-                div { class: "studio-card",
-                    div { class: "studio-label", "Generate Audio" }
+                // Synthesize / Export Actions
+                div { class: "studio-section",
+                    div { class: "studio-label", "Output" }
                     button {
                         class: "btn btn-primary",
-                        style: "width: 100%; padding: 9px 12px;",
+                        style: "width: 100%; padding: 8px 12px;",
                         onclick: move |_| {
                             let selected = state.selected_text.read().clone();
                             let raw = if selected.trim().is_empty() {
@@ -273,11 +278,12 @@ pub fn TtsSidebar() -> Element {
                                 "Prepared {words} words for CPU Read Aloud ({engine_id}) — audio engine wires up in Phases 2–3."
                             ));
                         },
-                        "▶ Read Story / Selection"
+                        Icon { kind: IconKind::Play, size: 13 }
+                        "Read Aloud"
                     }
                     button {
                         class: "btn",
-                        style: "width: 100%; padding: 9px 12px;",
+                        style: "width: 100%; padding: 8px 12px;",
                         onclick: move |_| {
                             let selected = state.selected_text.read().clone();
                             let raw = if selected.trim().is_empty() {
@@ -287,18 +293,19 @@ pub fn TtsSidebar() -> Element {
                             };
                             state.open_mp3_export_dialog(&raw);
                         },
-                        "🎵 Export to MP3 with ID3 Tags..."
+                        Icon { kind: IconKind::Tag, size: 13 }
+                        "Export MP3 & ID3 Tags..."
                     }
                 }
 
-                // CPU Budget Status Card
-                div { class: "studio-card",
+                // CPU Thread Budget Info
+                div { class: "studio-section",
                     div { class: "studio-label",
                         span { "CPU Execution" }
-                        span { class: "pill pill-cpu", "{cpu_threads}/{total_cores} threads" }
+                        span { class: "badge badge-cpu", "{cpu_threads}/{total_cores} threads" }
                     }
-                    div { style: "font-size: 11.5px; color: var(--text-secondary); line-height: 1.45;",
-                        "All engines run strictly on CPU with automatic sentence chunking so the editor stays responsive."
+                    div { style: "font-size: 11px; color: var(--text-muted); line-height: 1.45;",
+                        "Runs strictly on CPU with sentence chunking so the editor remains responsive."
                     }
                 }
             }

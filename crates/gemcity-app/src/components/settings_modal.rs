@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 use gemcity_core::CpuProfile;
 use gemcity_tts::InstallStatus;
 
+use crate::icons::{Icon, IconKind};
 use crate::state::{AppState, SettingsTab};
 
 #[component]
@@ -29,15 +30,15 @@ pub fn SettingsModal() -> Element {
 
                 div { class: "modal-header",
                     div {
-                        h2 { "Settings & Local TTS Manager" }
-                        div { style: "font-size: 12px; color: var(--text-secondary); margin-top: 2px;",
-                            "100% local · CPU-first runtimes · One-click model & voice installation"
+                        h2 { "Settings" }
+                        div { style: "font-size: 11.5px; color: var(--text-muted); margin-top: 2px;",
+                            "Local CPU-first TTS runtimes, model installer, and vault preferences"
                         }
                     }
                     button {
-                        class: "icon-btn",
+                        class: "ghost-icon-btn",
                         onclick: move |_| state.settings_open.set(false),
-                        "✕"
+                        Icon { kind: IconKind::X, size: 15 }
                     }
                 }
 
@@ -78,12 +79,12 @@ pub fn SettingsModal() -> Element {
                                         div { key: "{engine.id}", class: "engine-card",
                                             div { class: "engine-card-top",
                                                 div {
-                                                    div { style: "display: flex; align-items: center; gap: 8px;",
-                                                        strong { style: "font-size: 14.5px;", "{engine.name}" }
-                                                        span { class: "pill", "{engine.parameter_count}" }
-                                                        span { class: "pill pill-cpu", "{runtime_badge}" }
+                                                    div { style: "display: flex; align-items: center; gap: 7px;",
+                                                        strong { style: "font-size: 13.5px;", "{engine.name}" }
+                                                        span { class: "badge", "{engine.parameter_count}" }
+                                                        span { class: "badge badge-cpu", "{runtime_badge}" }
                                                     }
-                                                    div { style: "font-size: 12.5px; color: var(--text-secondary); margin-top: 4px;",
+                                                    div { style: "font-size: 12px; color: var(--text-secondary); margin-top: 3px;",
                                                         "{engine.tagline}"
                                                     }
                                                 }
@@ -96,30 +97,36 @@ pub fn SettingsModal() -> Element {
                                                         ));
                                                     },
                                                     match status {
-                                                        InstallStatus::Installed => "Installed ✓",
-                                                        InstallStatus::Installing { .. } => "Installing...",
-                                                        InstallStatus::NotInstalled => "Install (One-Click)",
-                                                        InstallStatus::Error(_) => "Retry Install",
+                                                        InstallStatus::Installed => rsx! {
+                                                            Icon { kind: IconKind::Check, size: 13 }
+                                                            "Installed"
+                                                        },
+                                                        InstallStatus::Installing { .. } => rsx! { "Installing..." },
+                                                        InstallStatus::NotInstalled => rsx! {
+                                                            Icon { kind: IconKind::Download, size: 13 }
+                                                            "Install"
+                                                        },
+                                                        InstallStatus::Error(_) => rsx! { "Retry" },
                                                     }
                                                 }
                                             }
 
                                             div { class: "engine-meta-grid",
-                                                span { class: "pill", "~{model_size_sum} MB" }
-                                                span { class: "pill", "{engine.license_summary}" }
+                                                span { class: "badge", "~{model_size_sum} MB" }
+                                                span { class: "badge", "{engine.license_summary}" }
                                                 if engine.capabilities.streaming {
-                                                    span { class: "pill pill-accent", "Real-Time Streaming" }
+                                                    span { class: "badge badge-accent", "Streaming" }
                                                 }
                                                 if engine.capabilities.zero_shot_voice_cloning {
-                                                    span { class: "pill pill-accent", "Zero-Shot Voice Cloning" }
+                                                    span { class: "badge badge-accent", "Voice Cloning" }
                                                 }
                                                 if !engine.capabilities.paralinguistic_tags.is_empty() {
-                                                    span { class: "pill pill-accent", "Emotion Tags" }
+                                                    span { class: "badge badge-accent", "Emotion Tags" }
                                                 }
                                             }
 
-                                            div { style: "font-size: 12px; color: var(--text-secondary);",
-                                                "CPU Performance: {engine.cpu_performance_summary}"
+                                            div { style: "font-size: 11.5px; color: var(--text-muted);",
+                                                "{engine.cpu_performance_summary}"
                                             }
 
                                             if let Some(ref caveat) = engine.caveats {
@@ -130,10 +137,10 @@ pub fn SettingsModal() -> Element {
                                 }
                             }
 
-                            div { class: "studio-card",
+                            div { class: "studio-section",
                                 div { class: "studio-label", "Hugging Face Token (Optional — For Gated Weights)" }
-                                div { style: "font-size: 12px; color: var(--text-secondary);",
-                                    "Only required for consent-gated models like Kyutai Pocket TTS voice cloning or Phonon 40M multilingual. Public models download without a token."
+                                div { style: "font-size: 11.5px; color: var(--text-muted);",
+                                    "Only required for consent-gated models like Kyutai Pocket TTS voice cloning or Phonon 40M multilingual."
                                 }
                                 input {
                                     class: "input",
@@ -151,13 +158,13 @@ pub fn SettingsModal() -> Element {
                         },
 
                         SettingsTab::CpuPerformance => rsx! {
-                            div { class: "studio-card",
+                            div { class: "studio-section",
                                 div { class: "studio-label",
                                     span { "CPU Thread Budget" }
-                                    span { class: "pill pill-cpu", "Using {effective_threads} of {total_cores} logical cores" }
+                                    span { class: "badge badge-cpu", "{effective_threads} of {total_cores} logical cores" }
                                 }
-                                div { style: "font-size: 12.5px; color: var(--text-secondary); line-height: 1.5;",
-                                    "GemCity-TTS is engineered to run cleanly on CPU-only laptops and desktops. Choose how aggressively background TTS synthesis can use your CPU."
+                                div { style: "font-size: 12px; color: var(--text-secondary); line-height: 1.5;",
+                                    "All engines run cleanly on CPU-only hardware. Pick how aggressively background synthesis can use your CPU."
                                 }
                                 div { class: "segmented",
                                     for profile in [CpuProfile::Quiet, CpuProfile::Balanced, CpuProfile::Fast] {
@@ -191,7 +198,7 @@ pub fn SettingsModal() -> Element {
                                             }
                                         },
                                     }
-                                    div { style: "font-size: 11.5px; color: var(--text-muted);",
+                                    div { style: "font-size: 11px; color: var(--text-muted);",
                                         "Automatically frees RAM by stopping idle Chatterbox-Nano / Pocket TTS CPU workers."
                                     }
                                 }
@@ -199,7 +206,7 @@ pub fn SettingsModal() -> Element {
                         },
 
                         SettingsTab::VaultExport => rsx! {
-                            div { class: "studio-card",
+                            div { class: "studio-section",
                                 div { class: "studio-label", "Default MP3 Export Behavior" }
                                 div { class: "form-grid-2",
                                     div { class: "field-group",
@@ -237,7 +244,7 @@ pub fn SettingsModal() -> Element {
                                 }
 
                                 label {
-                                    style: "display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer;",
+                                    style: "display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); cursor: pointer;",
                                     input {
                                         r#type: "checkbox",
                                         checked: settings.auto_insert_inline_player,
@@ -254,8 +261,8 @@ pub fn SettingsModal() -> Element {
                 }
 
                 div { class: "modal-footer",
-                    span { style: "font-size: 12px; color: var(--text-muted);",
-                        "Config saved automatically to local OS settings directory."
+                    span { style: "font-size: 11.5px; color: var(--text-muted);",
+                        "Settings save automatically."
                     }
                     button {
                         class: "btn btn-primary",
