@@ -1,0 +1,17 @@
+//! Core domain types, Markdown processing, Vault management, Manifest tracking,
+//! and application settings for GemCity-TTS.
+
+pub mod error;
+pub mod manifest;
+pub mod markdown;
+pub mod settings;
+pub mod vault;
+
+pub use error::{CoreError, Result};
+pub use manifest::{AudioExportRecord, TtsProvenance, VaultManifest};
+pub use markdown::{
+    AudioEmbed, DocumentStats, MarkdownBlock, extract_audio_embeds, markdown_to_tts_text,
+    render_markdown_html, split_markdown_blocks,
+};
+pub use settings::{AppSettings, CpuProfile, EditorViewMode, ThemeMode};
+pub use vault::{Vault, VaultEntry, VaultEntryKind};

@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+*.pdb
+.DS_Store
+Thumbs.db
+
+# Local app runtime/model cache during development
+/.gemcity-dev-data/
+/models/
+*.mp3
+*.wav

@@ -1,0 +1,269 @@
+use dioxus::prelude::*;
+use gemcity_core::CpuProfile;
+use gemcity_tts::InstallStatus;
+
+use crate::state::{AppState, SettingsTab};
+
+#[component]
+pub fn SettingsModal() -> Element {
+    let mut state = use_context::<AppState>();
+    if !*state.settings_open.read() {
+        return rsx! {};
+    }
+
+    let tab = *state.settings_tab.read();
+    let settings = state.settings.read().clone();
+    let engines = state.engines.read().clone();
+    let statuses = state.install_statuses.read().clone();
+    let total_cores = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
+    let effective_threads = settings.effective_cpu_threads();
+
+    rsx! {
+        div {
+            class: "modal-overlay",
+            onclick: move |_| state.settings_open.set(false),
+
+            div {
+                class: "modal-window",
+                onclick: move |evt| evt.stop_propagation(),
+
+                div { class: "modal-header",
+                    div {
+                        h2 { "Settings & Local TTS Manager" }
+                        div { style: "font-size: 12px; color: var(--text-secondary); margin-top: 2px;",
+                            "100% local · CPU-first runtimes · One-click model & voice installation"
+                        }
+                    }
+                    button {
+                        class: "icon-btn",
+                        onclick: move |_| state.settings_open.set(false),
+                        "✕"
+                    }
+                }
+
+                div { class: "modal-tabs",
+                    button {
+                        class: if tab == SettingsTab::Engines { "modal-tab active" } else { "modal-tab" },
+                        onclick: move |_| state.settings_tab.set(SettingsTab::Engines),
+                        "TTS Engines & Models"
+                    }
+                    button {
+                        class: if tab == SettingsTab::CpuPerformance { "modal-tab active" } else { "modal-tab" },
+                        onclick: move |_| state.settings_tab.set(SettingsTab::CpuPerformance),
+                        "CPU & Performance"
+                    }
+                    button {
+                        class: if tab == SettingsTab::VaultExport { "modal-tab active" } else { "modal-tab" },
+                        onclick: move |_| state.settings_tab.set(SettingsTab::VaultExport),
+                        "Vault & MP3 Defaults"
+                    }
+                }
+
+                div { class: "modal-body",
+                    match tab {
+                        SettingsTab::Engines => rsx! {
+                            for engine in &engines {
+                                {
+                                    let status = statuses
+                                        .get(&engine.id)
+                                        .cloned()
+                                        .unwrap_or(InstallStatus::NotInstalled);
+                                    let engine_name = engine.name.clone();
+                                    let runtime_badge = engine.runtime_kind.badge_label();
+                                    let model_size_sum: u32 = engine
+                                        .models
+                                        .first()
+                                        .map_or(0, |m| m.approx_size_mb);
+                                    rsx! {
+                                        div { key: "{engine.id}", class: "engine-card",
+                                            div { class: "engine-card-top",
+                                                div {
+                                                    div { style: "display: flex; align-items: center; gap: 8px;",
+                                                        strong { style: "font-size: 14.5px;", "{engine.name}" }
+                                                        span { class: "pill", "{engine.parameter_count}" }
+                                                        span { class: "pill pill-cpu", "{runtime_badge}" }
+                                                    }
+                                                    div { style: "font-size: 12.5px; color: var(--text-secondary); margin-top: 4px;",
+                                                        "{engine.tagline}"
+                                                    }
+                                                }
+
+                                                button {
+                                                    class: "btn btn-primary",
+                                                    onclick: move |_| {
+                                                        state.notify(format!(
+                                                            "One-click CPU installer for {engine_name} connects in Phases 3–4."
+                                                        ));
+                                                    },
+                                                    match status {
+                                                        InstallStatus::Installed => "Installed ✓",
+                                                        InstallStatus::Installing { .. } => "Installing...",
+                                                        InstallStatus::NotInstalled => "Install (One-Click)",
+                                                        InstallStatus::Error(_) => "Retry Install",
+                                                    }
+                                                }
+                                            }
+
+                                            div { class: "engine-meta-grid",
+                                                span { class: "pill", "~{model_size_sum} MB" }
+                                                span { class: "pill", "{engine.license_summary}" }
+                                                if engine.capabilities.streaming {
+                                                    span { class: "pill pill-accent", "Real-Time Streaming" }
+                                                }
+                                                if engine.capabilities.zero_shot_voice_cloning {
+                                                    span { class: "pill pill-accent", "Zero-Shot Voice Cloning" }
+                                                }
+                                                if !engine.capabilities.paralinguistic_tags.is_empty() {
+                                                    span { class: "pill pill-accent", "Emotion Tags" }
+                                                }
+                                            }
+
+                                            div { style: "font-size: 12px; color: var(--text-secondary);",
+                                                "CPU Performance: {engine.cpu_performance_summary}"
+                                            }
+
+                                            if let Some(ref caveat) = engine.caveats {
+                                                div { class: "caveat-note", "{caveat}" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            div { class: "studio-card",
+                                div { class: "studio-label", "Hugging Face Token (Optional — For Gated Weights)" }
+                                div { style: "font-size: 12px; color: var(--text-secondary);",
+                                    "Only required for consent-gated models like Kyutai Pocket TTS voice cloning or Phonon 40M multilingual. Public models download without a token."
+                                }
+                                input {
+                                    class: "input",
+                                    r#type: "password",
+                                    placeholder: "hf_...",
+                                    value: "{settings.huggingface_token.clone().unwrap_or_default()}",
+                                    oninput: move |evt| {
+                                        let val = evt.value();
+                                        state.settings.write().huggingface_token =
+                                            if val.trim().is_empty() { None } else { Some(val) };
+                                        state.persist_settings();
+                                    },
+                                }
+                            }
+                        },
+
+                        SettingsTab::CpuPerformance => rsx! {
+                            div { class: "studio-card",
+                                div { class: "studio-label",
+                                    span { "CPU Thread Budget" }
+                                    span { class: "pill pill-cpu", "Using {effective_threads} of {total_cores} logical cores" }
+                                }
+                                div { style: "font-size: 12.5px; color: var(--text-secondary); line-height: 1.5;",
+                                    "GemCity-TTS is engineered to run cleanly on CPU-only laptops and desktops. Choose how aggressively background TTS synthesis can use your CPU."
+                                }
+                                div { class: "segmented",
+                                    for profile in [CpuProfile::Quiet, CpuProfile::Balanced, CpuProfile::Fast] {
+                                        button {
+                                            key: "{profile.label()}",
+                                            class: if settings.cpu_profile == profile && settings.cpu_thread_override.is_none() { "active" } else { "" },
+                                            onclick: move |_| {
+                                                let mut s = state.settings.write();
+                                                s.cpu_profile = profile;
+                                                s.cpu_thread_override = None;
+                                                drop(s);
+                                                state.persist_settings();
+                                            },
+                                            "{profile.label()} ({profile.compute_threads(total_cores)}t)"
+                                        }
+                                    }
+                                }
+
+                                div { class: "field-group",
+                                    label { class: "field-label", "Sidecar Idle Auto-Unload (minutes)" }
+                                    input {
+                                        class: "input",
+                                        r#type: "number",
+                                        min: "1",
+                                        max: "120",
+                                        value: "{settings.sidecar_idle_unload_mins}",
+                                        oninput: move |evt| {
+                                            if let Ok(mins) = evt.value().parse::<u32>() {
+                                                state.settings.write().sidecar_idle_unload_mins = mins.clamp(1, 120);
+                                                state.persist_settings();
+                                            }
+                                        },
+                                    }
+                                    div { style: "font-size: 11.5px; color: var(--text-muted);",
+                                        "Automatically frees RAM by stopping idle Chatterbox-Nano / Pocket TTS CPU workers."
+                                    }
+                                }
+                            }
+                        },
+
+                        SettingsTab::VaultExport => rsx! {
+                            div { class: "studio-card",
+                                div { class: "studio-label", "Default MP3 Export Behavior" }
+                                div { class: "form-grid-2",
+                                    div { class: "field-group",
+                                        label { class: "field-label", "Default MP3 Bitrate (kbps)" }
+                                        select {
+                                            class: "select",
+                                            value: "{settings.default_mp3_bitrate_kbps}",
+                                            onchange: move |evt| {
+                                                if let Ok(br) = evt.value().parse::<u16>() {
+                                                    state.settings.write().default_mp3_bitrate_kbps = br;
+                                                    state.persist_settings();
+                                                }
+                                            },
+                                            for br in [128u16, 192, 256, 320] {
+                                                option {
+                                                    key: "{br}",
+                                                    value: "{br}",
+                                                    selected: settings.default_mp3_bitrate_kbps == br,
+                                                    "{br} kbps"
+                                                }
+                                            }
+                                        }
+                                    }
+                                    div { class: "field-group",
+                                        label { class: "field-label", "Default Vault Audio Subfolder" }
+                                        input {
+                                            class: "input",
+                                            value: "{settings.default_audio_subfolder}",
+                                            oninput: move |evt| {
+                                                state.settings.write().default_audio_subfolder = evt.value();
+                                                state.persist_settings();
+                                            },
+                                        }
+                                    }
+                                }
+
+                                label {
+                                    style: "display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer;",
+                                    input {
+                                        r#type: "checkbox",
+                                        checked: settings.auto_insert_inline_player,
+                                        onchange: move |evt| {
+                                            state.settings.write().auto_insert_inline_player = evt.checked();
+                                            state.persist_settings();
+                                        },
+                                    }
+                                    "Automatically insert an inline audio player into Markdown after MP3 export"
+                                }
+                            }
+                        },
+                    }
+                }
+
+                div { class: "modal-footer",
+                    span { style: "font-size: 12px; color: var(--text-muted);",
+                        "Config saved automatically to local OS settings directory."
+                    }
+                    button {
+                        class: "btn btn-primary",
+                        onclick: move |_| state.settings_open.set(false),
+                        "Done"
+                    }
+                }
+            }
+        }
+    }
+}

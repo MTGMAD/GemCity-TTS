@@ -1,0 +1,61 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/gemcity-core",
+    "crates/gemcity-audio",
+    "crates/gemcity-tts",
+    "crates/gemcity-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+
+[workspace.dependencies]
+# Internal crates
+gemcity-core = { path = "crates/gemcity-core" }
+gemcity-audio = { path = "crates/gemcity-audio" }
+gemcity-tts = { path = "crates/gemcity-tts" }
+
+# Async trait support
+async-trait = "0.1"
+
+# Serialization & config
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+
+# Errors & observability
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Markdown & text
+pulldown-cmark = "0.13"
+
+# Desktop UI & native dialogs
+dioxus = { version = "0.7.10", features = ["desktop"] }
+rfd = "0.18"
+
+# Testing
+tempfile = "3.19"

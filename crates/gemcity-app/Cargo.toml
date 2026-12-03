@@ -1,0 +1,24 @@
+[package]
+name = "gemcity-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "gemcity-tts"
+path = "src/main.rs"
+
+[dependencies]
+chrono.workspace = true
+dioxus.workspace = true
+gemcity-audio.workspace = true
+gemcity-core.workspace = true
+gemcity-tts.workspace = true
+rfd.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

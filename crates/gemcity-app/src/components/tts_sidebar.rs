@@ -1,0 +1,307 @@
+use dioxus::prelude::*;
+use gemcity_tts::InstallStatus;
+
+use crate::state::{AppState, SettingsTab};
+
+#[component]
+pub fn TtsSidebar() -> Element {
+    let mut state = use_context::<AppState>();
+    let settings = state.settings.read().clone();
+    let engines = state.engines.read().clone();
+    let statuses = state.install_statuses.read().clone();
+    let ref_audio = state.reference_audio_path.read().clone();
+
+    let active_engine = engines
+        .iter()
+        .find(|e| e.id == settings.active_engine_id)
+        .or_else(|| engines.first())
+        .cloned();
+
+    let active_status = active_engine
+        .as_ref()
+        .and_then(|e| statuses.get(&e.id))
+        .cloned()
+        .unwrap_or(InstallStatus::NotInstalled);
+
+    let cpu_threads = settings.effective_cpu_threads();
+    let total_cores = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
+
+    rsx! {
+        aside { class: "right-sidebar",
+            div { class: "sidebar-header",
+                span { class: "sidebar-title", "TTS Studio" }
+                button {
+                    class: "btn btn-sm",
+                    onclick: move |_| {
+                        state.settings_tab.set(SettingsTab::Engines);
+                        state.settings_open.set(true);
+                    },
+                    "Install Models"
+                }
+            }
+
+            div { class: "tts-scroll",
+                // Engine & Model Selection Card
+                div { class: "studio-card",
+                    div { class: "studio-label",
+                        span { "Local TTS Engine" }
+                        match active_status {
+                            InstallStatus::Installed => rsx! { span { class: "pill pill-cpu", "Ready" } },
+                            InstallStatus::Installing { progress_pct, .. } => rsx! {
+                                span { class: "pill pill-accent", "Installing {progress_pct}%" }
+                            },
+                            InstallStatus::NotInstalled => rsx! { span { class: "pill pill-warn", "Not Installed" } },
+                            InstallStatus::Error(_) => rsx! { span { class: "pill", "Error" } },
+                        }
+                    }
+
+                    div { class: "field-group",
+                        label { class: "field-label", "Engine" }
+                        select {
+                            class: "select",
+                            value: "{settings.active_engine_id}",
+                            onchange: move |evt| {
+                                let new_id = evt.value();
+                                if let Some(found) = state.engines.read().iter().find(|e| e.id == new_id).cloned() {
+                                    let mut s = state.settings.write();
+                                    s.active_engine_id = found.id;
+                                    if let Some(m) = found.models.first() {
+                                        s.active_model_id.clone_from(&m.id);
+                                    }
+                                    if let Some(v) = found.default_voices.first() {
+                                        s.active_voice_id.clone_from(&v.id);
+                                    }
+                                }
+                                state.persist_settings();
+                            },
+                            for engine in &engines {
+                                option {
+                                    key: "{engine.id}",
+                                    value: "{engine.id}",
+                                    selected: engine.id == settings.active_engine_id,
+                                    "{engine.name} ({engine.parameter_count})"
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some(ref engine) = active_engine {
+                        div { style: "display: flex; flex-wrap: wrap; gap: 6px;",
+                            span { class: "pill pill-cpu", "{engine.runtime_kind.badge_label()}" }
+                            if engine.capabilities.streaming {
+                                span { class: "pill pill-accent", "Streaming" }
+                            }
+                            if engine.capabilities.zero_shot_voice_cloning {
+                                span { class: "pill", "Voice Cloning" }
+                            }
+                        }
+
+                        div { style: "font-size: 11.5px; color: var(--text-secondary); line-height: 1.45;",
+                            "{engine.cpu_performance_summary}"
+                        }
+
+                        div { class: "field-group",
+                            label { class: "field-label", "Model" }
+                            select {
+                                class: "select",
+                                value: "{settings.active_model_id}",
+                                onchange: move |evt| {
+                                    state.settings.write().active_model_id = evt.value();
+                                    state.persist_settings();
+                                },
+                                for model in &engine.models {
+                                    option {
+                                        key: "{model.id}",
+                                        value: "{model.id}",
+                                        selected: model.id == settings.active_model_id,
+                                        "{model.display_name} (~{model.approx_size_mb} MB)"
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "field-group",
+                            label { class: "field-label", "Voice" }
+                            select {
+                                class: "select",
+                                value: "{settings.active_voice_id}",
+                                onchange: move |evt| {
+                                    state.settings.write().active_voice_id = evt.value();
+                                    state.persist_settings();
+                                },
+                                for voice in &engine.default_voices {
+                                    option {
+                                        key: "{voice.id}",
+                                        value: "{voice.id}",
+                                        selected: voice.id == settings.active_voice_id,
+                                        "{voice.display_name} · {voice.style}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Voice Parameters & Cloning Card
+                if let Some(ref engine) = active_engine {
+                    div { class: "studio-card",
+                        div { class: "studio-label", "Delivery & Expression" }
+
+                        div { class: "field-group",
+                            div { class: "field-label",
+                                span { "Speaking Speed" }
+                                strong { "{settings.default_speed:.2}x" }
+                            }
+                            input {
+                                r#type: "range",
+                                min: "0.5",
+                                max: "2.0",
+                                step: "0.05",
+                                value: "{settings.default_speed}",
+                                oninput: move |evt| {
+                                    if let Ok(v) = evt.value().parse::<f32>() {
+                                        state.settings.write().default_speed = v;
+                                        state.persist_settings();
+                                    }
+                                },
+                            }
+                        }
+
+                        if engine.capabilities.supports_exaggeration {
+                            div { class: "field-group",
+                                div { class: "field-label",
+                                    span { "Expressiveness" }
+                                    strong { "{settings.default_exaggeration:.2}" }
+                                }
+                                input {
+                                    r#type: "range",
+                                    min: "0.1",
+                                    max: "1.5",
+                                    step: "0.05",
+                                    value: "{settings.default_exaggeration}",
+                                    oninput: move |evt| {
+                                        if let Ok(v) = evt.value().parse::<f32>() {
+                                            state.settings.write().default_exaggeration = v;
+                                            state.persist_settings();
+                                        }
+                                    },
+                                }
+                            }
+                        }
+
+                        if !engine.capabilities.paralinguistic_tags.is_empty() {
+                            div { class: "field-group",
+                                div { class: "field-label", "Insert Emotion Tag" }
+                                div { class: "chip-row",
+                                    for tag in engine.capabilities.paralinguistic_tags.clone() {
+                                        button {
+                                            key: "{tag}",
+                                            class: "tag-chip",
+                                            onclick: move |_| {
+                                                let mut content = state.editor_content.write();
+                                                if !content.is_empty() && !content.ends_with([' ', '\n']) {
+                                                    content.push(' ');
+                                                }
+                                                content.push_str(&tag);
+                                                content.push(' ');
+                                                state.editor_dirty.set(true);
+                                            },
+                                            "{tag}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if engine.capabilities.zero_shot_voice_cloning {
+                            div { class: "field-group",
+                                div { class: "field-label", "Voice Clone Clip (5s WAV)" }
+                                div { style: "display: flex; gap: 6px; align-items: center;",
+                                    button {
+                                        class: "btn btn-sm",
+                                        onclick: move |_| {
+                                            if let Some(file) = rfd::FileDialog::new()
+                                                .set_title("Select Reference Voice WAV (~5 seconds)")
+                                                .add_filter("Audio", &["wav", "flac", "mp3"])
+                                                .pick_file()
+                                            {
+                                                state.reference_audio_path.set(Some(file));
+                                            }
+                                        },
+                                        "Choose WAV..."
+                                    }
+                                    if ref_audio.is_some() {
+                                        button {
+                                            class: "btn btn-sm",
+                                            onclick: move |_| state.reference_audio_path.set(None),
+                                            "Clear"
+                                        }
+                                    }
+                                }
+                                if let Some(ref path) = ref_audio {
+                                    div {
+                                        style: "font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis;",
+                                        "{path.display()}"
+                                    }
+                                }
+                            }
+                        }
+
+                        if let Some(ref caveat) = engine.caveats {
+                            div { class: "caveat-note", "{caveat}" }
+                        }
+                    }
+                }
+
+                // Actions Card
+                div { class: "studio-card",
+                    div { class: "studio-label", "Generate Audio" }
+                    button {
+                        class: "btn btn-primary",
+                        style: "width: 100%; padding: 9px 12px;",
+                        onclick: move |_| {
+                            let selected = state.selected_text.read().clone();
+                            let raw = if selected.trim().is_empty() {
+                                state.editor_content.read().clone()
+                            } else {
+                                selected
+                            };
+                            let spoken = gemcity_core::markdown_to_tts_text(&raw);
+                            let words = spoken.split_whitespace().count();
+                            let engine_id = state.settings.read().active_engine_id.clone();
+                            state.notify(format!(
+                                "Prepared {words} words for CPU Read Aloud ({engine_id}) — audio engine wires up in Phases 2–3."
+                            ));
+                        },
+                        "▶ Read Story / Selection"
+                    }
+                    button {
+                        class: "btn",
+                        style: "width: 100%; padding: 9px 12px;",
+                        onclick: move |_| {
+                            let selected = state.selected_text.read().clone();
+                            let raw = if selected.trim().is_empty() {
+                                state.editor_content.read().clone()
+                            } else {
+                                selected
+                            };
+                            state.open_mp3_export_dialog(&raw);
+                        },
+                        "🎵 Export to MP3 with ID3 Tags..."
+                    }
+                }
+
+                // CPU Budget Status Card
+                div { class: "studio-card",
+                    div { class: "studio-label",
+                        span { "CPU Execution" }
+                        span { class: "pill pill-cpu", "{cpu_threads}/{total_cores} threads" }
+                    }
+                    div { style: "font-size: 11.5px; color: var(--text-secondary); line-height: 1.45;",
+                        "All engines run strictly on CPU with automatic sentence chunking so the editor stays responsive."
+                    }
+                }
+            }
+        }
+    }
+}
