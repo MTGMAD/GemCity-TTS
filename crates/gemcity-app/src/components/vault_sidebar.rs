@@ -164,7 +164,8 @@ fn VaultTreeNode(entry: VaultEntry) -> Element {
     let mut state = use_context::<AppState>();
     let mut drop_over = use_signal(|| false);
 
-    let is_active_note = state.active_note_path.read().as_deref() == Some(entry.rel_path.as_str());
+    let active_tab_rel = state.active_tab().map(|t| t.rel_path);
+    let is_active_entry = active_tab_rel.as_deref() == Some(entry.rel_path.as_str());
     let is_focused_folder = entry.kind == VaultEntryKind::Folder
         && state.selected_folder.read().as_deref() == Some(entry.rel_path.as_str());
     let is_expanded = state.expanded_folders.read().contains(&entry.rel_path);
@@ -185,7 +186,7 @@ fn VaultTreeNode(entry: VaultEntry) -> Element {
 
     let row_class = if *drop_over.read() {
         "tree-row drop-target"
-    } else if is_active_note {
+    } else if is_active_entry {
         "tree-row selected"
     } else if is_focused_folder {
         "tree-row folder-focused"
@@ -246,13 +247,7 @@ fn VaultTreeNode(entry: VaultEntry) -> Element {
                             state.open_note(&rel_click);
                         }
                         VaultEntryKind::Audio => {
-                            if let Some(full_path) = state.resolve_audio_path(&rel_click) {
-                                state.play_or_toggle_audio_file(
-                                    full_path,
-                                    display_note_title(&rel_click),
-                                    None,
-                                );
-                            }
+                            state.open_audio_tab(&rel_click);
                         }
                         VaultEntryKind::Other => {}
                     }

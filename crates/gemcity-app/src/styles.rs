@@ -1158,55 +1158,196 @@ input[type="range"] {
     margin-right: 6px;
 }
 
-/* Bottom Now Playing Mini Transport Bar */
-.transport-bar {
+/* Obsidian-style Editor Tab Bar */
+.tab-bar {
     height: 36px;
-    padding: 0 12px;
-    background: var(--bg-elevated);
-    border-top: 1px solid var(--border);
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border);
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
+    align-items: stretch;
+    overflow-x: auto;
+    overflow-y: hidden;
     flex-shrink: 0;
+    user-select: none;
+    padding: 0 6px;
+    gap: 2px;
 }
 
-.transport-left {
-    display: flex;
+.tab-bar::-webkit-scrollbar {
+    height: 3px;
+}
+
+.editor-tab {
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-width: 180px;
-}
-
-.transport-title {
+    gap: 7px;
+    min-width: 110px;
+    max-width: 220px;
+    padding: 0 8px 0 11px;
+    margin-top: 4px;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    border: 1px solid transparent;
+    border-bottom: none;
+    background: transparent;
+    color: var(--text-muted);
     font-size: 12px;
     font-weight: 500;
+    cursor: pointer;
+    position: relative;
+    transition: background 0.12s, color 0.12s;
+}
+
+.editor-tab:hover {
+    background: var(--bg-hover);
+    color: var(--text-secondary);
+}
+
+.editor-tab.active {
+    background: var(--bg-canvas);
     color: var(--text-primary);
-    max-width: 240px;
+    border-color: var(--border);
+}
+
+.editor-tab-title {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.transport-progress {
+.editor-tab-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: 3px;
+    cursor: pointer;
+    opacity: 0.65;
+    flex-shrink: 0;
+}
+
+.editor-tab-close:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    opacity: 1;
+}
+
+.tab-add-btn {
+    align-self: center;
+    margin-left: 2px;
+}
+
+/* In-Note Embedded Audio Strip (visible directly in Edit, Split & Reading) */
+.note-audio-dock {
+    margin: 2px 0 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.note-audio-dock .inline-player-card {
+    max-width: none;
+    margin: 0;
+}
+
+/* Dedicated Audio File Tab View */
+.audio-tab-scroll {
     flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 28px 36px 48px;
+    background: var(--bg-canvas);
+}
+
+.audio-tab-container {
+    max-width: 780px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.audio-hero-card {
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.audio-hero-top {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+}
+
+.audio-cover-box {
+    width: 84px;
+    height: 84px;
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
     display: flex;
     align-items: center;
-    gap: 8px;
-}
-
-.transport-track {
-    flex: 1;
-    height: 5px;
-    border-radius: 999px;
-    background: var(--border-strong);
+    justify-content: center;
     overflow: hidden;
+    flex-shrink: 0;
+    color: var(--accent);
 }
 
-.transport-track-fill {
+.audio-cover-box img {
+    width: 100%;
     height: 100%;
-    background: var(--accent);
-    transition: width 0.1s linear;
+    object-fit: cover;
+}
+
+.audio-hero-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.audio-hero-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+}
+
+.audio-hero-sub {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+}
+
+.audio-waveform-lg {
+    height: 54px;
+}
+
+.audio-transcript-card {
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.audio-transcript-body {
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--text-primary);
+    white-space: pre-wrap;
 }
 
 /* Minimal Scrollbars */

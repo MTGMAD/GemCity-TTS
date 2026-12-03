@@ -2,18 +2,19 @@ use dioxus::prelude::*;
 use gemcity_core::{EditorViewMode, ThemeMode};
 
 use crate::icons::{Icon, IconKind};
-use crate::state::{AppState, SettingsTab, display_note_title};
+use crate::state::{AppState, SettingsTab, TabKind, display_note_title};
 
 #[component]
 pub fn TopBar() -> Element {
     let mut state = use_context::<AppState>();
     let settings = state.settings.read().clone();
-    let active_note = state.active_note_path.read().clone();
-    let is_dirty = *state.editor_dirty.read();
+    let active_tab = state.active_tab();
+    let is_note_tab = active_tab.as_ref().is_some_and(|t| t.kind == TabKind::Note);
+    let is_dirty = is_note_tab && *state.editor_dirty.read();
 
     rsx! {
         header { class: "top-bar",
-            // Left: Sidebar toggle + Brand + Note Breadcrumb
+            // Left: Sidebar toggle + Brand + Active Tab Breadcrumb
             div { class: "top-bar-group",
                 button {
                     class: if settings.left_sidebar_open { "ghost-icon-btn active" } else { "ghost-icon-btn" },
@@ -34,17 +35,17 @@ pub fn TopBar() -> Element {
                 span { class: "topbar-sep" }
 
                 div { class: "note-breadcrumb",
-                    if let Some(ref note_path) = active_note {
-                        if let Some((folder, _)) = note_path.rsplit_once('/') {
+                    if let Some(ref tab) = active_tab {
+                        if let Some((folder, _)) = tab.rel_path.rsplit_once('/') {
                             span { "{folder}" }
                             span { "/" }
                         }
-                        strong { "{display_note_title(note_path)}" }
+                        strong { "{display_note_title(&tab.rel_path)}" }
                         if is_dirty {
                             span { class: "dirty-dot", title: "Unsaved changes (Ctrl+S to save)" }
                         }
                     } else {
-                        span { "No note open" }
+                        span { "No tab open" }
                     }
                 }
 
@@ -59,32 +60,36 @@ pub fn TopBar() -> Element {
                 }
             }
 
-            // Center: Minimal Editor View Switcher
-            div { class: "segmented",
-                button {
-                    class: if settings.editor_view_mode == EditorViewMode::Edit { "active" } else { "" },
-                    onclick: move |_| {
-                        state.settings.write().editor_view_mode = EditorViewMode::Edit;
-                        state.persist_settings();
-                    },
-                    "Edit"
+            // Center: Editor View Switcher (shown for Markdown Note tabs)
+            if is_note_tab {
+                div { class: "segmented",
+                    button {
+                        class: if settings.editor_view_mode == EditorViewMode::Edit { "active" } else { "" },
+                        onclick: move |_| {
+                            state.settings.write().editor_view_mode = EditorViewMode::Edit;
+                            state.persist_settings();
+                        },
+                        "Edit"
+                    }
+                    button {
+                        class: if settings.editor_view_mode == EditorViewMode::Split { "active" } else { "" },
+                        onclick: move |_| {
+                            state.settings.write().editor_view_mode = EditorViewMode::Split;
+                            state.persist_settings();
+                        },
+                        "Split"
+                    }
+                    button {
+                        class: if settings.editor_view_mode == EditorViewMode::Preview { "active" } else { "" },
+                        onclick: move |_| {
+                            state.settings.write().editor_view_mode = EditorViewMode::Preview;
+                            state.persist_settings();
+                        },
+                        "Reading"
+                    }
                 }
-                button {
-                    class: if settings.editor_view_mode == EditorViewMode::Split { "active" } else { "" },
-                    onclick: move |_| {
-                        state.settings.write().editor_view_mode = EditorViewMode::Split;
-                        state.persist_settings();
-                    },
-                    "Split"
-                }
-                button {
-                    class: if settings.editor_view_mode == EditorViewMode::Preview { "active" } else { "" },
-                    onclick: move |_| {
-                        state.settings.write().editor_view_mode = EditorViewMode::Preview;
-                        state.persist_settings();
-                    },
-                    "Reading"
-                }
+            } else {
+                div {}
             }
 
             // Right: Theme + Settings + TTS Panel toggle

@@ -53,6 +53,20 @@ pub struct DeleteConfirmState {
     pub is_folder: bool,
 }
 
+/// Kind of document open in a workspace editor tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabKind {
+    Note,
+    Audio,
+}
+
+/// An open tab in the center workspace (either a Markdown note or an Audio MP3 player).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTab {
+    pub rel_path: String,
+    pub kind: TabKind,
+}
+
 /// State for the MP3 Export & `ID3v2` Tag Editor modal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mp3ExportDialogState {
@@ -82,6 +96,10 @@ pub struct AppState {
     pub inline_rename_value: Signal<String>,
     /// Drag-and-drop state for moving notes/folders inside the Vault tree.
     pub dragged_path: Signal<Option<String>>,
+
+    /// Open tabs in the center editor workspace (Notes and Audio files).
+    pub open_tabs: Signal<Vec<OpenTab>>,
+    pub active_tab_idx: Signal<Option<usize>>,
 
     pub active_note_path: Signal<Option<String>>,
     pub active_note_title_draft: Signal<String>,
@@ -123,6 +141,8 @@ impl AppState {
         let mut initial_note_path = None;
         let mut initial_title = String::new();
         let mut initial_content = String::new();
+        let mut initial_tabs = Vec::new();
+        let mut initial_tab_idx = None;
 
         if let Some(ref v) = vault_opt {
             let _ = v.ensure_starter_content();
@@ -134,6 +154,11 @@ impl AppState {
                 && let Ok(text) = v.read_note(&first)
             {
                 initial_title = display_note_title(&first);
+                initial_tabs.push(OpenTab {
+                    rel_path: first.clone(),
+                    kind: TabKind::Note,
+                });
+                initial_tab_idx = Some(0);
                 initial_note_path = Some(first);
                 initial_content = text;
             }
@@ -158,6 +183,9 @@ impl AppState {
             inline_rename_path: Signal::new(None),
             inline_rename_value: Signal::new(String::new()),
             dragged_path: Signal::new(None),
+
+            open_tabs: Signal::new(initial_tabs),
+            active_tab_idx: Signal::new(initial_tab_idx),
 
             active_note_path: Signal::new(initial_note_path),
             active_note_title_draft: Signal::new(initial_title),
@@ -246,12 +274,25 @@ impl AppState {
                 let root = v.root().to_path_buf();
                 let name = v.name();
 
+                let mut tabs = Vec::new();
+                let tab_idx = if let Some(ref rel) = first_note {
+                    tabs.push(OpenTab {
+                        rel_path: rel.clone(),
+                        kind: TabKind::Note,
+                    });
+                    Some(0)
+                } else {
+                    None
+                };
+
                 self.vault.set(Some(v));
                 self.vault_tree.set(tree);
                 self.vault_manifest.set(manifest);
                 self.expanded_folders.set(BTreeSet::new());
                 self.selected_folder.set(None);
                 self.inline_rename_path.set(None);
+                self.open_tabs.set(tabs);
+                self.active_tab_idx.set(tab_idx);
                 self.active_note_path.set(first_note);
                 self.active_note_title_draft.set(first_title);
                 self.editor_content.set(first_content);
@@ -264,6 +305,12 @@ impl AppState {
         }
     }
 
+    pub fn active_tab(&self) -> Option<OpenTab> {
+        let idx = (*self.active_tab_idx.read())?;
+        self.open_tabs.read().get(idx).cloned()
+    }
+
+    /// Opens a Markdown note in an editor tab (reusing its existing tab if already open).
     pub fn open_note(&mut self, rel_path: &str) {
         self.save_active_note_if_dirty();
         let content_res = self
@@ -273,6 +320,22 @@ impl AppState {
             .map(|v| v.read_note(rel_path));
         match content_res {
             Some(Ok(text)) => {
+                let existing_idx = self
+                    .open_tabs
+                    .read()
+                    .iter()
+                    .position(|t| t.kind == TabKind::Note && t.rel_path == rel_path);
+                let target_idx = if let Some(idx) = existing_idx {
+                    idx
+                } else {
+                    let mut tabs = self.open_tabs.write();
+                    tabs.push(OpenTab {
+                        rel_path: rel_path.to_string(),
+                        kind: TabKind::Note,
+                    });
+                    tabs.len() - 1
+                };
+                self.active_tab_idx.set(Some(target_idx));
                 self.active_note_path.set(Some(rel_path.to_string()));
                 self.active_note_title_draft.set(display_note_title(rel_path));
                 self.editor_content.set(text);
@@ -286,6 +349,76 @@ impl AppState {
             Some(Err(err)) => self.notify(format!("Failed to open note: {err}")),
             None => self.notify("No vault is currently open."),
         }
+    }
+
+    /// Opens an audio file in its own dedicated Audio Player tab in the center workspace.
+    pub fn open_audio_tab(&mut self, rel_path: &str) {
+        self.save_active_note_if_dirty();
+        let existing_idx = self
+            .open_tabs
+            .read()
+            .iter()
+            .position(|t| t.kind == TabKind::Audio && t.rel_path == rel_path);
+        let target_idx = if let Some(idx) = existing_idx {
+            idx
+        } else {
+            let mut tabs = self.open_tabs.write();
+            tabs.push(OpenTab {
+                rel_path: rel_path.to_string(),
+                kind: TabKind::Audio,
+            });
+            tabs.len() - 1
+        };
+        self.active_tab_idx.set(Some(target_idx));
+        self.selected_text.set(String::new());
+    }
+
+    /// Switches to the open tab at `idx`.
+    pub fn select_tab(&mut self, idx: usize) {
+        let Some(tab) = self.open_tabs.read().get(idx).cloned() else {
+            return;
+        };
+        if *self.active_tab_idx.read() == Some(idx) {
+            return;
+        }
+        match tab.kind {
+            TabKind::Note => self.open_note(&tab.rel_path),
+            TabKind::Audio => self.open_audio_tab(&tab.rel_path),
+        }
+    }
+
+    /// Closes the tab at `idx`, saving if it is the active modified note, and selects an adjacent tab.
+    pub fn close_tab(&mut self, idx: usize) {
+        let cur_active = *self.active_tab_idx.read();
+        if cur_active == Some(idx) {
+            self.save_active_note_if_dirty();
+        }
+        let len_after = {
+            let mut tabs = self.open_tabs.write();
+            if idx >= tabs.len() {
+                return;
+            }
+            tabs.remove(idx);
+            tabs.len()
+        };
+
+        if len_after == 0 {
+            self.active_tab_idx.set(None);
+            self.active_note_path.set(None);
+            self.active_note_title_draft.set(String::new());
+            self.editor_content.set(String::new());
+            self.editor_dirty.set(false);
+            return;
+        }
+
+        let next_idx = match cur_active {
+            Some(active) if active == idx => idx.min(len_after - 1),
+            Some(active) if active > idx => active - 1,
+            Some(active) => active.min(len_after - 1),
+            None => 0,
+        };
+        self.active_tab_idx.set(None);
+        self.select_tab(next_idx);
     }
 
     /// Instantly creates `Untitled.md` in `target_folder` (or selected folder / root),
@@ -465,10 +598,22 @@ impl AppState {
             .map(|v| v.delete_entry(&target.rel_path));
         match op {
             Some(Ok(())) => {
+                let prefix = format!("{}/", target.rel_path);
+                let matching_indices: Vec<usize> = self
+                    .open_tabs
+                    .read()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.rel_path == target.rel_path || t.rel_path.starts_with(&prefix))
+                    .map(|(i, _)| i)
+                    .collect();
+                for idx in matching_indices.into_iter().rev() {
+                    self.close_tab(idx);
+                }
+
                 let active = self.active_note_path.read().clone();
                 if let Some(active_rel) = active
-                    && (active_rel == target.rel_path
-                        || active_rel.starts_with(&format!("{}/", target.rel_path)))
+                    && (active_rel == target.rel_path || active_rel.starts_with(&prefix))
                 {
                     self.active_note_path.set(None);
                     self.active_note_title_draft.set(String::new());
@@ -501,12 +646,20 @@ impl AppState {
     }
 
     fn update_paths_after_move(&mut self, old_rel: &str, new_rel: &str) {
+        let prefix = format!("{old_rel}/");
+        for tab in self.open_tabs.write().iter_mut() {
+            if tab.rel_path == old_rel {
+                tab.rel_path = new_rel.to_string();
+            } else if let Some(suffix) = tab.rel_path.strip_prefix(&prefix) {
+                tab.rel_path = format!("{new_rel}/{suffix}");
+            }
+        }
         let active = self.active_note_path.read().clone();
         if let Some(cur) = active {
             if cur == old_rel {
                 self.active_note_path.set(Some(new_rel.to_string()));
                 self.active_note_title_draft.set(display_note_title(new_rel));
-            } else if let Some(suffix) = cur.strip_prefix(&format!("{old_rel}/")) {
+            } else if let Some(suffix) = cur.strip_prefix(&prefix) {
                 let updated = format!("{new_rel}/{suffix}");
                 self.active_note_path.set(Some(updated));
             }
@@ -515,7 +668,7 @@ impl AppState {
         if let Some(cur) = sel {
             if cur == old_rel {
                 self.selected_folder.set(Some(new_rel.to_string()));
-            } else if let Some(suffix) = cur.strip_prefix(&format!("{old_rel}/")) {
+            } else if let Some(suffix) = cur.strip_prefix(&prefix) {
                 self.selected_folder.set(Some(format!("{new_rel}/{suffix}")));
             }
         }
@@ -524,7 +677,7 @@ impl AppState {
         for folder in expanded {
             if folder == old_rel {
                 next_expanded.insert(new_rel.to_string());
-            } else if let Some(suffix) = folder.strip_prefix(&format!("{old_rel}/")) {
+            } else if let Some(suffix) = folder.strip_prefix(&prefix) {
                 next_expanded.insert(format!("{new_rel}/{suffix}"));
             } else {
                 next_expanded.insert(folder);
@@ -716,12 +869,6 @@ impl AppState {
             Ok(()) => self.playback.set(handle.snapshot()),
             Err(err) => self.notify(format!("Could not play audio: {err}")),
         }
-    }
-
-    pub fn toggle_pause_playback(&mut self) {
-        let handle = self.audio_player.read().clone();
-        handle.toggle_pause();
-        self.playback.set(handle.snapshot());
     }
 
     pub fn stop_playback(&mut self) {

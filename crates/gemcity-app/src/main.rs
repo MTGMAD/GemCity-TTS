@@ -9,7 +9,7 @@ use gemcity_core::ThemeMode;
 use tracing_subscriber::EnvFilter;
 
 use crate::components::context_menu::{DeleteConfirmModal, EditorContextMenu, VaultContextMenu};
-use crate::components::editor_pane::{EditorPane, StatusBar, TransportBar};
+use crate::components::editor_pane::{EditorPane, StatusBar};
 use crate::components::mp3_tag_modal::Mp3TagModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::top_bar::TopBar;
@@ -76,7 +76,6 @@ fn App() -> Element {
                 }
             }
 
-            TransportBar {}
             StatusBar {}
 
             EditorContextMenu {}

@@ -321,9 +321,21 @@ pub fn VaultContextMenu() -> Element {
                 }
 
                 VaultContextTarget::Audio(rel) => {
+                    let rel_open = rel.clone();
                     let rel_ren = rel.clone();
                     let rel_del = rel;
                     rsx! {
+                        button {
+                            class: "context-item",
+                            onclick: move |_| {
+                                state.vault_context_menu.set(None);
+                                state.open_audio_tab(&rel_open);
+                            },
+                            span { class: "context-item-left",
+                                Icon { kind: IconKind::AudioLines, size: 13 }
+                                span { "Open in Tab" }
+                            }
+                        }
                         button {
                             class: "context-item",
                             onclick: move |_| {
