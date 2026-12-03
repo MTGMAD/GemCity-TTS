@@ -113,6 +113,38 @@ html, body, #main {
     cursor: col-resize;
 }
 
+.app-shell.is-dragging {
+    user-select: none;
+    cursor: grabbing;
+}
+
+.tree-row.dragging-source {
+    opacity: 0.42;
+}
+
+.drag-ghost-pill {
+    position: fixed;
+    z-index: 1500;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--accent);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: var(--shadow-menu);
+    white-space: nowrap;
+}
+
+.drag-ghost-dest {
+    color: var(--accent-hover);
+    font-size: 11px;
+}
+
 .sidebar-resizer {
     width: 5px;
     flex-shrink: 0;

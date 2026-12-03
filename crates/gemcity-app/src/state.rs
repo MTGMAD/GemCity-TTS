@@ -93,6 +93,27 @@ pub struct SidebarResizeDrag {
     pub start_width: f64,
 }
 
+/// Pointer-based drag-and-drop state for moving files/folders in the Vault tree.
+/// Works reliably across Linux `WebKitGTK`, Windows `WebView2`, and macOS `WKWebView`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VaultDragState {
+    pub source_rel: String,
+    pub label: String,
+    pub start_x: f64,
+    pub start_y: f64,
+    pub cur_x: f64,
+    pub cur_y: f64,
+    /// Becomes `true` once the cursor moves past the 5px click threshold.
+    pub active: bool,
+}
+
+/// Drop target for an active vault drag (`Some(None)` = vault root, `Some(Some(dir))` = folder).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VaultDropTarget {
+    Root,
+    Folder(String),
+}
+
 /// Reactive workspace state shared across all Dioxus components via Context.
 #[derive(Clone, Copy)]
 pub struct AppState {
@@ -109,8 +130,10 @@ pub struct AppState {
     /// Relative path currently being renamed inline inside the Vault tree.
     pub inline_rename_path: Signal<Option<String>>,
     pub inline_rename_value: Signal<String>,
-    /// Drag-and-drop state for moving notes/folders inside the Vault tree.
-    pub dragged_path: Signal<Option<String>>,
+    /// Pointer-based drag-and-drop state for moving notes/folders inside the Vault tree.
+    pub vault_drag: Signal<Option<VaultDragState>>,
+    pub vault_drop_target: Signal<Option<VaultDropTarget>>,
+    pub suppress_next_click: Signal<bool>,
     /// Active drag state when resizing the left or right sidebar.
     pub resizing_sidebar: Signal<Option<SidebarResizeDrag>>,
 
@@ -199,7 +222,9 @@ impl AppState {
             selected_folder: Signal::new(None),
             inline_rename_path: Signal::new(None),
             inline_rename_value: Signal::new(String::new()),
-            dragged_path: Signal::new(None),
+            vault_drag: Signal::new(None),
+            vault_drop_target: Signal::new(None),
+            suppress_next_click: Signal::new(false),
             resizing_sidebar: Signal::new(None),
 
             open_tabs: Signal::new(initial_tabs),

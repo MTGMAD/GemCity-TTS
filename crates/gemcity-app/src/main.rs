@@ -16,7 +16,7 @@ use crate::components::top_bar::TopBar;
 use crate::components::tts_sidebar::TtsSidebar;
 use crate::components::vault_sidebar::VaultSidebar;
 use crate::icons::{Icon, IconKind};
-use crate::state::{AppState, ResizeSide, SidebarResizeDrag};
+use crate::state::{AppState, ResizeSide, SidebarResizeDrag, VaultDropTarget};
 use crate::styles::APP_CSS;
 
 fn main() {
@@ -56,26 +56,33 @@ fn App() -> Element {
     let settings = state.settings.read().clone();
     let toast = state.toast_message.read().clone();
     let resizing = *state.resizing_sidebar.read();
+    let active_drag = state
+        .vault_drag
+        .read()
+        .clone()
+        .filter(|d| d.active);
+    let active_drop = state.vault_drop_target.read().clone();
 
     let theme_class = match settings.theme {
         ThemeMode::Dark => "theme-dark",
         ThemeMode::Light => "theme-light",
     };
-    let shell_class = if resizing.is_some() {
-        format!("app-shell {theme_class} is-resizing")
-    } else {
-        format!("app-shell {theme_class}")
-    };
+    let mut shell_class = format!("app-shell {theme_class}");
+    if resizing.is_some() {
+        shell_class.push_str(" is-resizing");
+    } else if active_drag.is_some() {
+        shell_class.push_str(" is-dragging");
+    }
 
     rsx! {
         style { "{APP_CSS}" }
         div {
             class: "{shell_class}",
             onmousemove: move |evt| {
-                let drag_opt = *state.resizing_sidebar.read();
-                if let Some(drag) = drag_opt {
-                    let cur_x = evt.client_coordinates().x;
-                    let delta = cur_x - drag.start_x;
+                let coords = evt.client_coordinates();
+                let resize_opt = *state.resizing_sidebar.read();
+                if let Some(drag) = resize_opt {
+                    let delta = coords.x - drag.start_x;
                     let mut s = state.settings.write();
                     match drag.side {
                         ResizeSide::Left => {
@@ -85,6 +92,18 @@ fn App() -> Element {
                             s.right_sidebar_width_px = (drag.start_width - delta).clamp(240.0, 560.0);
                         }
                     }
+                    return;
+                }
+
+                let mut drag_guard = state.vault_drag.write();
+                if let Some(ref mut drag) = *drag_guard {
+                    drag.cur_x = coords.x;
+                    drag.cur_y = coords.y;
+                    if !drag.active
+                        && (coords.x - drag.start_x).hypot(coords.y - drag.start_y) > 5.0
+                    {
+                        drag.active = true;
+                    }
                 }
             },
             onmouseup: move |_| {
@@ -92,11 +111,36 @@ fn App() -> Element {
                     state.resizing_sidebar.set(None);
                     state.persist_settings();
                 }
+
+                let finished_drag = state.vault_drag.read().clone();
+                let drop_target = state.vault_drop_target.read().clone();
+                if finished_drag.is_some() {
+                    state.vault_drag.set(None);
+                    state.vault_drop_target.set(None);
+                    if let Some(drag) = finished_drag
+                        && drag.active
+                    {
+                        state.suppress_next_click.set(true);
+                        match drop_target {
+                            Some(VaultDropTarget::Folder(dir)) => {
+                                state.move_entry(&drag.source_rel, Some(&dir));
+                            }
+                            Some(VaultDropTarget::Root) => {
+                                state.move_entry(&drag.source_rel, None);
+                            }
+                            None => {}
+                        }
+                    }
+                }
             },
             onmouseleave: move |_| {
                 if state.resizing_sidebar.read().is_some() {
                     state.resizing_sidebar.set(None);
                     state.persist_settings();
+                }
+                if state.vault_drag.read().is_some() {
+                    state.vault_drag.set(None);
+                    state.vault_drop_target.set(None);
                 }
             },
 
@@ -163,6 +207,24 @@ fn App() -> Element {
             DeleteConfirmModal {}
             Mp3TagModal {}
             SettingsModal {}
+
+            if let Some(drag) = active_drag {
+                div {
+                    class: "drag-ghost-pill",
+                    style: "left: {drag.cur_x + 14.0}px; top: {drag.cur_y + 12.0}px;",
+                    Icon { kind: IconKind::FileText, size: 13 }
+                    span { "{drag.label}" }
+                    match active_drop {
+                        Some(VaultDropTarget::Folder(ref dir)) => rsx! {
+                            span { class: "drag-ghost-dest", "→ {dir}" }
+                        },
+                        Some(VaultDropTarget::Root) => rsx! {
+                            span { class: "drag-ghost-dest", "→ Vault Root" }
+                        },
+                        None => rsx! {},
+                    }
+                }
+            }
 
             if let Some(msg) = toast {
                 div { class: "toast-banner",

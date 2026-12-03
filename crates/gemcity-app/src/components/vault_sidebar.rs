@@ -2,12 +2,14 @@ use dioxus::prelude::*;
 use gemcity_core::{Vault, VaultEntry, VaultEntryKind, VaultSortOrder};
 
 use crate::icons::{Icon, IconKind};
-use crate::state::{AppState, VaultContextMenuState, VaultContextTarget, display_note_title};
+use crate::state::{
+    AppState, VaultContextMenuState, VaultContextTarget, VaultDragState, VaultDropTarget,
+    display_note_title,
+};
 
 #[component]
 pub fn VaultSidebar() -> Element {
     let mut state = use_context::<AppState>();
-    let mut drop_root_over = use_signal(|| false);
 
     let vault_name = state
         .vault
@@ -20,7 +22,14 @@ pub fn VaultSidebar() -> Element {
     let full_tree = state.vault_tree.read().clone();
     let visible_tree = Vault::filter_tree(&full_tree, &search_query);
 
-    let left_width = state.settings.read().left_sidebar_width_px.clamp(180.0, 560.0);
+    let left_width = state
+        .settings
+        .read()
+        .left_sidebar_width_px
+        .clamp(180.0, 560.0);
+    let drag_active = state.vault_drag.read().as_ref().is_some_and(|d| d.active);
+    let is_root_drop =
+        drag_active && *state.vault_drop_target.read() == Some(VaultDropTarget::Root);
 
     rsx! {
         aside { class: "left-sidebar", style: "width: {left_width:.0}px;",
@@ -89,11 +98,25 @@ pub fn VaultSidebar() -> Element {
                 }
             }
 
-            // Tree Area — supports clicking empty area to target root, drag-drop to root, and right-click menu
+            // Tree Area — pointer-based drag-drop into root or folders + right-click menu
             div {
-                class: if *drop_root_over.read() { "vault-tree drop-root-active" } else { "vault-tree" },
+                class: if is_root_drop { "vault-tree drop-root-active" } else { "vault-tree" },
                 onclick: move |_| {
+                    if *state.suppress_next_click.read() {
+                        state.suppress_next_click.set(false);
+                        return;
+                    }
                     state.selected_folder.set(None);
+                },
+                onmouseover: move |_| {
+                    if state.vault_drag.read().as_ref().is_some_and(|d| d.active) {
+                        state.vault_drop_target.set(Some(VaultDropTarget::Root));
+                    }
+                },
+                onmouseleave: move |_| {
+                    if state.vault_drag.read().as_ref().is_some_and(|d| d.active) {
+                        state.vault_drop_target.set(None);
+                    }
                 },
                 oncontextmenu: move |evt| {
                     evt.prevent_default();
@@ -103,22 +126,6 @@ pub fn VaultSidebar() -> Element {
                         y: coords.y,
                         target: VaultContextTarget::Root,
                     }));
-                },
-                ondragover: move |evt| {
-                    evt.prevent_default();
-                    if state.dragged_path.read().is_some() {
-                        drop_root_over.set(true);
-                    }
-                },
-                ondragleave: move |_| drop_root_over.set(false),
-                ondrop: move |evt| {
-                    evt.prevent_default();
-                    drop_root_over.set(false);
-                    let dragged_opt = state.dragged_path.read().clone();
-                    if let Some(src) = dragged_opt {
-                        state.dragged_path.set(None);
-                        state.move_entry(&src, None);
-                    }
                 },
 
                 if visible_tree.is_empty() {
@@ -164,7 +171,6 @@ pub fn VaultSidebar() -> Element {
 #[component]
 fn VaultTreeNode(entry: VaultEntry) -> Element {
     let mut state = use_context::<AppState>();
-    let mut drop_over = use_signal(|| false);
 
     let active_tab_rel = state.active_tab().map(|t| t.rel_path);
     let is_active_entry = active_tab_rel.as_deref() == Some(entry.rel_path.as_str());
@@ -180,58 +186,94 @@ fn VaultTreeNode(entry: VaultEntry) -> Element {
         _ => entry.name.clone(),
     };
 
+    let drag_state = state.vault_drag.read().clone();
+    let is_being_dragged = drag_state
+        .as_ref()
+        .is_some_and(|d| d.active && d.source_rel == entry.rel_path);
+    let is_drop_target = drag_state.as_ref().is_some_and(|d| d.active)
+        && kind == VaultEntryKind::Folder
+        && *state.vault_drop_target.read() == Some(VaultDropTarget::Folder(entry.rel_path.clone()));
+
     let rel_click = entry.rel_path.clone();
     let rel_dbl = entry.rel_path.clone();
     let rel_ctx = entry.rel_path.clone();
-    let rel_drag = entry.rel_path.clone();
-    let rel_drop = entry.rel_path.clone();
+    let rel_mousedown = entry.rel_path.clone();
+    let label_mousedown = display_label.clone();
+    let rel_hover = entry.rel_path.clone();
 
-    let row_class = if *drop_over.read() {
-        "tree-row drop-target"
+    let mut row_class = if is_drop_target {
+        "tree-row drop-target".to_string()
     } else if is_active_entry {
-        "tree-row selected"
+        "tree-row selected".to_string()
     } else if is_focused_folder {
-        "tree-row folder-focused"
+        "tree-row folder-focused".to_string()
     } else {
-        "tree-row"
+        "tree-row".to_string()
     };
+    if is_being_dragged {
+        row_class.push_str(" dragging-source");
+    }
 
     rsx! {
         div {
             div {
                 class: "{row_class}",
-                draggable: !is_renaming,
-                ondragstart: move |_| {
-                    state.dragged_path.set(Some(rel_drag.clone()));
-                },
-                ondragend: move |_| {
-                    state.dragged_path.set(None);
-                    drop_over.set(false);
-                },
-                ondragover: move |evt| {
-                    if kind == VaultEntryKind::Folder && state.dragged_path.read().is_some() {
-                        evt.prevent_default();
-                        evt.stop_propagation();
-                        drop_over.set(true);
+                onmousedown: move |evt| {
+                    // Only begin pointer drag on primary (left) mouse button when not inline-renaming
+                    if is_renaming || evt.trigger_button() != Some(dioxus::html::input_data::MouseButton::Primary) {
+                        return;
                     }
+                    let coords = evt.client_coordinates();
+                    state.vault_drag.set(Some(VaultDragState {
+                        source_rel: rel_mousedown.clone(),
+                        label: label_mousedown.clone(),
+                        start_x: coords.x,
+                        start_y: coords.y,
+                        cur_x: coords.x,
+                        cur_y: coords.y,
+                        active: false,
+                    }));
                 },
-                ondragleave: move |_| {
-                    drop_over.set(false);
-                },
-                ondrop: move |evt| {
-                    if kind == VaultEntryKind::Folder {
-                        evt.prevent_default();
+                onmouseover: move |evt| {
+                    let dragging_source = state
+                        .vault_drag
+                        .read()
+                        .as_ref()
+                        .filter(|d| d.active)
+                        .map(|d| d.source_rel.clone());
+                    if let Some(src) = dragging_source {
                         evt.stop_propagation();
-                        drop_over.set(false);
-                        let dragged_opt = state.dragged_path.read().clone();
-                        if let Some(src) = dragged_opt {
-                            state.dragged_path.set(None);
-                            state.move_entry(&src, Some(&rel_drop));
+                        if kind == VaultEntryKind::Folder {
+                            // Do not highlight a folder as a drop target for itself or its own descendant
+                            if rel_hover != src && !rel_hover.starts_with(&format!("{src}/")) {
+                                state
+                                    .vault_drop_target
+                                    .set(Some(VaultDropTarget::Folder(rel_hover.clone())));
+                            }
+                        } else {
+                            // Hovering a file targets its parent folder (or vault root)
+                            let target = match rel_hover.rsplit_once('/') {
+                                Some((dir, _)) if !dir.is_empty() => {
+                                    if dir != src && !dir.starts_with(&format!("{src}/")) {
+                                        Some(VaultDropTarget::Folder(dir.to_string()))
+                                    } else {
+                                        None
+                                    }
+                                }
+                                _ => Some(VaultDropTarget::Root),
+                            };
+                            if let Some(t) = target {
+                                state.vault_drop_target.set(Some(t));
+                            }
                         }
                     }
                 },
                 onclick: move |evt| {
                     evt.stop_propagation();
+                    if *state.suppress_next_click.read() {
+                        state.suppress_next_click.set(false);
+                        return;
+                    }
                     if is_renaming {
                         return;
                     }
@@ -316,6 +358,7 @@ fn VaultTreeNode(entry: VaultEntry) -> Element {
                         class: "tree-inline-input",
                         value: "{rename_val}",
                         onclick: move |evt| evt.stop_propagation(),
+                        onmousedown: move |evt| evt.stop_propagation(),
                         oninput: move |evt| state.inline_rename_value.set(evt.value()),
                         onblur: move |_| state.commit_inline_rename(),
                         onkeydown: move |evt| {
