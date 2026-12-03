@@ -69,7 +69,14 @@ pub fn SettingsModal() -> Element {
                                         .get(&engine.id)
                                         .cloned()
                                         .unwrap_or(InstallStatus::NotInstalled);
-                                    let engine_name = engine.name.clone();
+                                    let used_mb = state
+                                        .engine_disk_mb
+                                        .read()
+                                        .get(&engine.id)
+                                        .copied()
+                                        .unwrap_or(0);
+                                    let engine_id_install = engine.id.clone();
+                                    let engine_id_uninstall = engine.id.clone();
                                     let runtime_badge = engine.runtime_kind.badge_label();
                                     let model_size_sum: u32 = engine
                                         .models
@@ -79,7 +86,7 @@ pub fn SettingsModal() -> Element {
                                         div { key: "{engine.id}", class: "engine-card",
                                             div { class: "engine-card-top",
                                                 div {
-                                                    div { style: "display: flex; align-items: center; gap: 7px;",
+                                                    div { style: "display: flex; align-items: center; gap: 7px; flex-wrap: wrap;",
                                                         strong { style: "font-size: 13.5px;", "{engine.name}" }
                                                         span { class: "badge", "{engine.parameter_count}" }
                                                         span { class: "badge badge-cpu", "{runtime_badge}" }
@@ -89,26 +96,68 @@ pub fn SettingsModal() -> Element {
                                                     }
                                                 }
 
-                                                button {
-                                                    class: "btn btn-primary",
-                                                    onclick: move |_| {
-                                                        state.notify(format!(
-                                                            "One-click CPU installer for {engine_name} connects in Phases 3–4."
-                                                        ));
-                                                    },
+                                                div { style: "display: flex; align-items: center; gap: 6px; flex-shrink: 0;",
                                                     match status {
                                                         InstallStatus::Installed => rsx! {
-                                                            Icon { kind: IconKind::Check, size: 13 }
-                                                            "Installed"
+                                                            span { class: "badge badge-cpu",
+                                                                Icon { kind: IconKind::Check, size: 12 }
+                                                                if used_mb > 0 {
+                                                                    "Installed · {used_mb} MB"
+                                                                } else {
+                                                                    "Installed"
+                                                                }
+                                                            }
+                                                            button {
+                                                                class: "btn btn-sm btn-ghost",
+                                                                title: "Uninstall model files",
+                                                                onclick: move |_| state.uninstall_engine_async(engine_id_uninstall.clone()),
+                                                                Icon { kind: IconKind::Trash, size: 12 }
+                                                            }
                                                         },
-                                                        InstallStatus::Installing { .. } => rsx! { "Installing..." },
+                                                        InstallStatus::Installing { progress_pct, .. } => rsx! {
+                                                            button {
+                                                                class: "btn btn-sm",
+                                                                disabled: true,
+                                                                "Installing {progress_pct}%..."
+                                                            }
+                                                        },
                                                         InstallStatus::NotInstalled => rsx! {
-                                                            Icon { kind: IconKind::Download, size: 13 }
-                                                            "Install"
+                                                            button {
+                                                                class: "btn btn-primary",
+                                                                onclick: move |_| state.install_engine_async(engine_id_install.clone()),
+                                                                Icon { kind: IconKind::Download, size: 13 }
+                                                                "Install"
+                                                            }
                                                         },
-                                                        InstallStatus::Error(_) => rsx! { "Retry" },
+                                                        InstallStatus::Error(_) => rsx! {
+                                                            button {
+                                                                class: "btn btn-primary",
+                                                                onclick: move |_| state.install_engine_async(engine_id_install.clone()),
+                                                                Icon { kind: IconKind::Download, size: 13 }
+                                                                "Retry"
+                                                            }
+                                                        },
                                                     }
                                                 }
+                                            }
+
+                                            if let InstallStatus::Installing { ref stage, progress_pct } = status {
+                                                div { class: "install-progress-wrap",
+                                                    div { class: "field-label",
+                                                        span { "{stage}" }
+                                                        span { "{progress_pct}%" }
+                                                    }
+                                                    div { class: "install-progress-track",
+                                                        div {
+                                                            class: "install-progress-fill",
+                                                            style: "width: {progress_pct}%;",
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if let InstallStatus::Error(ref err_msg) = status {
+                                                div { class: "install-error-note", "{err_msg}" }
                                             }
 
                                             div { class: "engine-meta-grid",
@@ -153,6 +202,15 @@ pub fn SettingsModal() -> Element {
                                             if val.trim().is_empty() { None } else { Some(val) };
                                         state.persist_settings();
                                     },
+                                }
+                            }
+
+                            {
+                                let models_dir = state.tts_manager.read().data_dir().join("models");
+                                rsx! {
+                                    div { style: "font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); word-break: break-all;",
+                                        "Local model cache: {models_dir.display()}"
+                                    }
                                 }
                             }
                         },

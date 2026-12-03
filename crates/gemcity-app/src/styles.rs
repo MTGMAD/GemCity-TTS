@@ -1416,6 +1416,51 @@ input[type="range"] {
     white-space: pre-wrap;
 }
 
+/* One-Click Installer Progress Bar & CPU Synthesis Busy Banner */
+.install-progress-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.install-progress-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    overflow: hidden;
+}
+
+.install-progress-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.16s ease;
+}
+
+.install-error-note {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--danger);
+    background: var(--danger-soft);
+    border-left: 2px solid var(--danger);
+    border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+    padding: 7px 9px;
+}
+
+.synth-busy-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent-hover);
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
 /* Minimal Scrollbars */
 ::-webkit-scrollbar {
     width: 6px;

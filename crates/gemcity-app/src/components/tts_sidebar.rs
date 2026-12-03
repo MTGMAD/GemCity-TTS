@@ -99,6 +99,34 @@ pub fn TtsSidebar() -> Element {
                             }
                         }
 
+                        if matches!(active_status, InstallStatus::NotInstalled | InstallStatus::Error(_)) {
+                            {
+                                let engine_id_quick = engine.id.clone();
+                                rsx! {
+                                    button {
+                                        class: "btn btn-sm btn-primary",
+                                        style: "width: 100%;",
+                                        onclick: move |_| state.install_engine_async(engine_id_quick.clone()),
+                                        Icon { kind: IconKind::Download, size: 12 }
+                                        "Install {engine.name} (One-Click)"
+                                    }
+                                }
+                            }
+                        } else if let InstallStatus::Installing { ref stage, progress_pct } = active_status {
+                            div { class: "install-progress-wrap",
+                                div { class: "field-label",
+                                    span { "{stage}" }
+                                    span { "{progress_pct}%" }
+                                }
+                                div { class: "install-progress-track",
+                                    div {
+                                        class: "install-progress-fill",
+                                        style: "width: {progress_pct}%;",
+                                    }
+                                }
+                            }
+                        }
+
                         div { style: "font-size: 11px; color: var(--text-muted); line-height: 1.45;",
                             "{engine.cpu_performance_summary}"
                         }
@@ -263,16 +291,24 @@ pub fn TtsSidebar() -> Element {
                 // Synthesize / Export Actions
                 div { class: "studio-section",
                     div { class: "studio-label", "Output" }
+                    if let Some(ref synth_msg) = *state.synthesizing_message.read() {
+                        div { class: "synth-busy-banner",
+                            Icon { kind: IconKind::Cpu, size: 13 }
+                            span { "{synth_msg}" }
+                        }
+                    }
                     {
                         let is_active = {
                             let p = state.playback.read();
                             p.is_playing || p.is_paused
                         };
+                        let is_busy = state.synthesizing_message.read().is_some();
                         rsx! {
                             div { style: "display: flex; gap: 6px;",
                                 button {
                                     class: "btn btn-primary",
                                     style: "flex: 1; padding: 8px 12px;",
+                                    disabled: is_busy,
                                     onclick: move |_| {
                                         let selected = state.selected_text.read().clone();
                                         let raw = if selected.trim().is_empty() {
@@ -283,7 +319,7 @@ pub fn TtsSidebar() -> Element {
                                         state.read_aloud(&raw);
                                     },
                                     Icon { kind: IconKind::Play, size: 13 }
-                                    "Read Aloud"
+                                    if is_busy { "Synthesizing..." } else { "Read Aloud" }
                                 }
                                 if is_active {
                                     button {
@@ -300,6 +336,7 @@ pub fn TtsSidebar() -> Element {
                     button {
                         class: "btn",
                         style: "width: 100%; padding: 8px 12px;",
+                        disabled: state.synthesizing_message.read().is_some(),
                         onclick: move |_| {
                             let selected = state.selected_text.read().clone();
                             let raw = if selected.trim().is_empty() {

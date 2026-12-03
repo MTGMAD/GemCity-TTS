@@ -10,7 +10,17 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+futures-util.workspace = true
 gemcity-audio.workspace = true
 gemcity-core.workspace = true
+ptts.workspace = true
+reqwest.workspace = true
+sayd-kokoro.workspace = true
+sayd-misaki-en.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

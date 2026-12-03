@@ -1,13 +1,15 @@
 use dioxus::prelude::*;
 use gemcity_audio::{
     AudioPlayerHandle, Mp3EncodeOptions, Mp3TagMetadata, PlaybackSnapshot, export_mp3_with_tags,
-    synthesize_preview_pcm,
 };
 use gemcity_core::{
     AppSettings, AudioExportRecord, Vault, VaultEntry, VaultManifest, VaultSortOrder,
     format_audio_embed,
 };
-use gemcity_tts::{EngineDescriptor, InstallStatus, builtin_engine_catalog};
+use gemcity_tts::{
+    CpuBudget, EngineDescriptor, InstallStatus, SynthesisRequest, TtsManager,
+    builtin_engine_catalog,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -149,6 +151,9 @@ pub struct AppState {
 
     pub engines: Signal<Vec<EngineDescriptor>>,
     pub install_statuses: Signal<BTreeMap<String, InstallStatus>>,
+    pub engine_disk_mb: Signal<BTreeMap<String, u64>>,
+    pub tts_manager: Signal<TtsManager>,
+    pub synthesizing_message: Signal<Option<String>>,
     pub reference_audio_path: Signal<Option<PathBuf>>,
 
     /// Thread-safe local `rodio` audio player handle + reactive playback snapshot.
@@ -205,10 +210,9 @@ impl AppState {
         }
 
         let catalog = builtin_engine_catalog();
-        let mut statuses = BTreeMap::new();
-        for engine in &catalog {
-            statuses.insert(engine.id.clone(), InstallStatus::NotInstalled);
-        }
+        let manager = TtsManager::new(AppSettings::default_data_dir());
+        let statuses = manager.detect_all_statuses();
+        let disk_mb = manager.detect_all_disk_usage_mb();
 
         Self {
             settings: Signal::new(loaded_settings),
@@ -238,6 +242,9 @@ impl AppState {
 
             engines: Signal::new(catalog),
             install_statuses: Signal::new(statuses),
+            engine_disk_mb: Signal::new(disk_mb),
+            tts_manager: Signal::new(manager),
+            synthesizing_message: Signal::new(None),
             reference_audio_path: Signal::new(None),
 
             audio_player: Signal::new(AudioPlayerHandle::new()),
@@ -865,32 +872,185 @@ impl AppState {
             .and_then(|v| v.resolve_safe(raw_path).ok())
     }
 
-    /// Plays the given Markdown text immediately using the local `rodio` player.
-    /// Uses the built-in cadence preview until a neural CPU engine is installed in Phases 3–4.
+    /// Starts a one-click CPU-first installation for `engine_id` with live streaming progress.
+    pub fn install_engine_async(&mut self, engine_id: String) {
+        let already_installing = matches!(
+            self.install_statuses.read().get(&engine_id),
+            Some(InstallStatus::Installing { .. })
+        );
+        if already_installing {
+            return;
+        }
+
+        let manager = self.tts_manager.read().clone();
+        let hf_token = self.settings.read().huggingface_token.clone();
+        let engine_label = self
+            .engines
+            .read()
+            .iter()
+            .find(|e| e.id == engine_id)
+            .map_or_else(|| engine_id.clone(), |e| e.name.clone());
+
+        self.install_statuses.write().insert(
+            engine_id.clone(),
+            InstallStatus::Installing {
+                stage: "Preparing download...".to_string(),
+                progress_pct: 1,
+            },
+        );
+
+        let mut state = *self;
+        spawn(async move {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, u8)>();
+            let engine_id_bg = engine_id.clone();
+            let manager_bg = manager.clone();
+
+            let task = tokio::spawn(async move {
+                manager_bg
+                    .install_engine(&engine_id_bg, hf_token.as_deref(), move |stage, pct| {
+                        let _ = tx.send((stage, pct));
+                    })
+                    .await
+            });
+
+            while let Some((stage, pct)) = rx.recv().await {
+                state.install_statuses.write().insert(
+                    engine_id.clone(),
+                    InstallStatus::Installing {
+                        stage,
+                        progress_pct: pct,
+                    },
+                );
+            }
+
+            match task.await {
+                Ok(Ok(())) => {
+                    state.install_statuses.set(manager.detect_all_statuses());
+                    state.engine_disk_mb.set(manager.detect_all_disk_usage_mb());
+                    state.notify(format!("{engine_label} installed and ready on CPU."));
+                }
+                Ok(Err(err)) => {
+                    let msg = err.to_string();
+                    state
+                        .install_statuses
+                        .write()
+                        .insert(engine_id.clone(), InstallStatus::Error(msg.clone()));
+                    state.notify(format!("Install failed for {engine_label}: {msg}"));
+                }
+                Err(join_err) => {
+                    let msg = format!("installer worker error: {join_err}");
+                    state
+                        .install_statuses
+                        .write()
+                        .insert(engine_id.clone(), InstallStatus::Error(msg.clone()));
+                    state.notify(msg);
+                }
+            }
+        });
+    }
+
+    /// Unloads cached weights and removes downloaded model files for `engine_id`.
+    pub fn uninstall_engine_async(&mut self, engine_id: String) {
+        let manager = self.tts_manager.read().clone();
+        let engine_label = self
+            .engines
+            .read()
+            .iter()
+            .find(|e| e.id == engine_id)
+            .map_or_else(|| engine_id.clone(), |e| e.name.clone());
+        let mut state = *self;
+        spawn(async move {
+            match manager.uninstall_engine(&engine_id).await {
+                Ok(()) => {
+                    state.install_statuses.set(manager.detect_all_statuses());
+                    state.engine_disk_mb.set(manager.detect_all_disk_usage_mb());
+                    state.notify(format!("Uninstalled {engine_label}."));
+                }
+                Err(err) => state.notify(format!("Uninstall failed: {err}")),
+            }
+        });
+    }
+
+    fn build_synthesis_request(&self, spoken_text: String) -> (String, String, SynthesisRequest) {
+        let settings = self.settings.read().clone();
+        let engine_name = self
+            .engines
+            .read()
+            .iter()
+            .find(|e| e.id == settings.active_engine_id)
+            .map_or_else(|| settings.active_engine_id.clone(), |e| e.name.clone());
+
+        let req = SynthesisRequest {
+            text: spoken_text,
+            model_id: settings.active_model_id,
+            voice_id: settings.active_voice_id,
+            speed: settings.default_speed,
+            exaggeration: Some(settings.default_exaggeration),
+            reference_audio_path: self.reference_audio_path.read().clone(),
+            language: Some("en".to_string()),
+            cpu_budget: CpuBudget::from_profile(
+                settings.cpu_profile,
+                settings.cpu_thread_override,
+            ),
+        };
+        (settings.active_engine_id, engine_name, req)
+    }
+
+    /// Synthesizes Markdown text on CPU using the active installed TTS engine and plays it
+    /// immediately through `rodio` without blocking the UI.
     pub fn read_aloud(&mut self, raw_markdown: &str) {
         let spoken = gemcity_core::markdown_to_tts_text(raw_markdown);
         if spoken.trim().is_empty() {
             self.notify("Nothing to read — write or highlight some text first.");
             return;
         }
-        let speed = self.settings.read().default_speed;
+        if self.synthesizing_message.read().is_some() {
+            self.notify("TTS synthesis is already running on CPU — please wait.");
+            return;
+        }
+
+        let (engine_id, engine_name, req) = self.build_synthesis_request(spoken);
+        let manager = self.tts_manager.read().clone();
+        if !manager.is_installed(&engine_id) {
+            self.settings_tab.set(SettingsTab::Engines);
+            self.settings_open.set(true);
+            self.notify(format!(
+                "{engine_name} is not installed yet — click Install in Settings for one-click CPU setup."
+            ));
+            return;
+        }
+
         let label = self
             .active_note_path
             .read()
             .as_deref()
             .map_or_else(|| "Read Aloud".to_string(), display_note_title);
-        let pcm = synthesize_preview_pcm(&spoken, speed);
-        let handle = self.audio_player.read().clone();
-        match handle.play_pcm(pcm, format!("{label} (Preview)")) {
-            Ok(()) => {
-                self.playback.set(handle.snapshot());
-                self.notify(format!(
-                    "Playing audio preview ({} words) — neural TTS voices install in Phases 3–4.",
-                    spoken.split_whitespace().count()
-                ));
+        let threads = req.cpu_budget.worker_threads;
+        self.synthesizing_message.set(Some(format!(
+            "Synthesizing speech on CPU ({engine_name} · {threads}t)..."
+        )));
+
+        let player = self.audio_player.read().clone();
+        let mut state = *self;
+        spawn(async move {
+            let res = manager.synthesize(&engine_id, req).await;
+            state.synthesizing_message.set(None);
+            match res {
+                Ok(pcm) => {
+                    let secs = pcm.duration_secs();
+                    match player.play_pcm(pcm, format!("{label} · {engine_name}")) {
+                        Ok(()) => {
+                            state.playback.set(player.snapshot());
+                            state.notify(format!(
+                                "Playing {engine_name} ({secs:.1}s generated on CPU)."
+                            ));
+                        }
+                        Err(err) => state.notify(format!("Audio playback failed: {err}")),
+                    }
+                }
+                Err(err) => state.notify(format!("TTS synthesis failed: {err}")),
             }
-            Err(err) => self.notify(format!("Audio playback failed: {err}")),
-        }
+        });
     }
 
     /// Plays a local audio file or toggles pause/resume if that exact file is already active.
@@ -944,9 +1104,10 @@ impl AppState {
         self.playback.set(handle.snapshot());
     }
 
-    /// Encodes audio to MP3 via LAME, writes all `ID3v2.3` tags (including full `USLT` transcript,
-    /// `TXXX` Engine/Model/Voice provenance, custom tags, and `APIC` cover art), updates
-    /// `.gemcity/manifest.json`, and optionally inserts an inline player embed into the active note.
+    /// Synthesizes audio on CPU with the active installed TTS engine, encodes to MP3 via LAME,
+    /// writes all `ID3v2.3` tags (including full `USLT` transcript, `TXXX` Engine/Model/Voice
+    /// provenance, custom tags, and `APIC` cover art), updates `.gemcity/manifest.json`, and
+    /// optionally inserts an inline player embed into the active note.
     pub fn export_mp3_now(&mut self) {
         let Some(dialog) = self.mp3_dialog.read().clone() else {
             return;
@@ -956,86 +1117,131 @@ impl AppState {
             self.notify("Please choose an output file path.");
             return;
         }
+        if self.synthesizing_message.read().is_some() {
+            self.notify("Another TTS job is already running on CPU — please wait.");
+            return;
+        }
+
+        let (engine_id, engine_name, req) =
+            self.build_synthesis_request(dialog.metadata.full_text.clone());
+        let manager = self.tts_manager.read().clone();
+        if !manager.is_installed(&engine_id) {
+            self.mp3_dialog.set(None);
+            self.settings_tab.set(SettingsTab::Engines);
+            self.settings_open.set(true);
+            self.notify(format!(
+                "{engine_name} is not installed yet — click Install in Settings first."
+            ));
+            return;
+        }
+
         let output_path = PathBuf::from(out_trimmed);
-        let speed = dialog
-            .metadata
-            .provenance
-            .as_ref()
-            .map_or_else(|| self.settings.read().default_speed, |p| p.speed);
         let bitrate_kbps = self.settings.read().default_mp3_bitrate_kbps;
-
-        let pcm = synthesize_preview_pcm(&dialog.metadata.full_text, speed);
-        let opts = Mp3EncodeOptions {
-            bitrate_kbps,
-            normalize_peak: true,
-        };
-
-        let exported = match export_mp3_with_tags(&pcm, &output_path, &dialog.metadata, opts) {
-            Ok(info) => info,
-            Err(err) => {
-                self.notify(format!("MP3 export failed: {err}"));
-                return;
-            }
-        };
-
-        // Compute vault-relative path when saved inside the active vault
+        let source_note_rel = self.active_note_path.read().clone();
         let vault_root_opt = self.vault.read().as_ref().map(|v| v.root().to_path_buf());
-        let rel_or_abs = vault_root_opt
-            .as_ref()
-            .and_then(|root| output_path.strip_prefix(root).ok())
-            .map_or_else(
-                || output_path.display().to_string(),
-                |rel| rel.to_string_lossy().replace('\\', "/"),
-            );
-
-        // Persist provenance & transcript record to `<vault>/.gemcity/manifest.json`
-        if let (Some(root), Some(prov)) = (vault_root_opt, dialog.metadata.provenance.clone()) {
-            let mut manifest = self.vault_manifest.read().clone();
-            manifest.record_export(AudioExportRecord {
-                audio_rel_path: rel_or_abs.clone(),
-                source_note_rel_path: self.active_note_path.read().clone(),
-                title: dialog.metadata.title.clone(),
-                full_text: dialog.metadata.full_text.clone(),
-                duration_secs: Some(exported.duration_secs),
-                provenance: prov,
-            });
-            let _ = manifest.save(&root);
-            self.vault_manifest.set(manifest);
-        }
-
-        // Optionally insert an inline Markdown audio player right into the active note
-        if dialog.insert_inline_player && self.active_note_path.read().is_some() {
-            let label = if dialog.metadata.title.trim().is_empty() {
-                "Exported Audio".to_string()
-            } else {
-                dialog.metadata.title.trim().to_string()
-            };
-            let embed = format_audio_embed(&label, &rel_or_abs);
-            {
-                let mut content = self.editor_content.write();
-                if !content.is_empty() && !content.ends_with('\n') {
-                    content.push('\n');
-                }
-                if !content.is_empty() && !content.ends_with("\n\n") {
-                    content.push('\n');
-                }
-                content.push_str(&embed);
-                content.push('\n');
-            }
-            self.editor_dirty.set(true);
-            self.save_active_note_if_dirty();
-        }
+        let threads = req.cpu_budget.worker_threads;
 
         self.mp3_dialog.set(None);
-        let next_rev = *self.audio_revision.read() + 1;
-        self.audio_revision.set(next_rev);
-        self.refresh_vault_tree();
-
-        let kb = exported.file_size_bytes.div_ceil(1024);
+        self.synthesizing_message.set(Some(format!(
+            "Exporting MP3 on CPU ({engine_name} · {threads}t)..."
+        )));
         self.notify(format!(
-            "Exported MP3 ({kb} KB, {:.1}s) with full ID3v2 tags & transcript to `{rel_or_abs}`.",
-            exported.duration_secs
+            "Synthesizing MP3 on CPU with {engine_name} ({threads} threads)..."
         ));
+
+        let mut state = *self;
+        spawn(async move {
+            let pcm = match manager.synthesize(&engine_id, req).await {
+                Ok(p) => p,
+                Err(err) => {
+                    state.synthesizing_message.set(None);
+                    state.notify(format!("TTS synthesis failed: {err}"));
+                    return;
+                }
+            };
+
+            let opts = Mp3EncodeOptions {
+                bitrate_kbps,
+                normalize_peak: true,
+            };
+            let output_path_bg = output_path.clone();
+            let metadata_bg = dialog.metadata.clone();
+            let encode_res = tokio::task::spawn_blocking(move || {
+                export_mp3_with_tags(&pcm, &output_path_bg, &metadata_bg, opts)
+            })
+            .await;
+
+            state.synthesizing_message.set(None);
+
+            let exported = match encode_res {
+                Ok(Ok(info)) => info,
+                Ok(Err(err)) => {
+                    state.notify(format!("MP3 encoding failed: {err}"));
+                    return;
+                }
+                Err(join_err) => {
+                    state.notify(format!("MP3 encoder worker error: {join_err}"));
+                    return;
+                }
+            };
+
+            let rel_or_abs = vault_root_opt
+                .as_ref()
+                .and_then(|root| output_path.strip_prefix(root).ok())
+                .map_or_else(
+                    || output_path.display().to_string(),
+                    |rel| rel.to_string_lossy().replace('\\', "/"),
+                );
+
+            if let (Some(root), Some(prov)) = (vault_root_opt, dialog.metadata.provenance.clone()) {
+                let mut manifest = state.vault_manifest.read().clone();
+                manifest.record_export(AudioExportRecord {
+                    audio_rel_path: rel_or_abs.clone(),
+                    source_note_rel_path: source_note_rel.clone(),
+                    title: dialog.metadata.title.clone(),
+                    full_text: dialog.metadata.full_text.clone(),
+                    duration_secs: Some(exported.duration_secs),
+                    provenance: prov,
+                });
+                let _ = manifest.save(&root);
+                state.vault_manifest.set(manifest);
+            }
+
+            if dialog.insert_inline_player
+                && state.active_note_path.read().as_deref() == source_note_rel.as_deref()
+                && source_note_rel.is_some()
+            {
+                let label = if dialog.metadata.title.trim().is_empty() {
+                    "Exported Audio".to_string()
+                } else {
+                    dialog.metadata.title.trim().to_string()
+                };
+                let embed = format_audio_embed(&label, &rel_or_abs);
+                {
+                    let mut content = state.editor_content.write();
+                    if !content.is_empty() && !content.ends_with('\n') {
+                        content.push('\n');
+                    }
+                    if !content.is_empty() && !content.ends_with("\n\n") {
+                        content.push('\n');
+                    }
+                    content.push_str(&embed);
+                    content.push('\n');
+                }
+                state.editor_dirty.set(true);
+                state.save_active_note_if_dirty();
+            }
+
+            let next_rev = *state.audio_revision.read() + 1;
+            state.audio_revision.set(next_rev);
+            state.refresh_vault_tree();
+
+            let kb = exported.file_size_bytes.div_ceil(1024);
+            state.notify(format!(
+                "Exported MP3 ({kb} KB, {:.1}s) with {engine_name} + full ID3v2 tags to `{rel_or_abs}`.",
+                exported.duration_secs
+            ));
+        });
     }
 }
 
