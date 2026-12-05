@@ -5,19 +5,21 @@ use std::sync::Arc;
 
 use crate::catalog::{InstallStatus, builtin_engine_catalog};
 use crate::engine::{SynthesisRequest, TtsEngine};
-use crate::engines::{KokoroEngine, PhononEngine};
+use crate::engines::{ChatterboxNanoEngine, KokoroEngine, PhononEngine, PocketTtsEngine};
 use crate::error::{Result, TtsError};
 use crate::installer::{
     detect_install_status, disk_usage_mb, install_engine_with_progress, uninstall_engine,
 };
 
 /// Central thread-safe manager coordinating one-click engine installation, caching,
-/// unloading, and CPU synthesis across all supported local TTS engines.
+/// unloading, and CPU synthesis across all 4 supported local TTS engines.
 #[derive(Clone, Debug)]
 pub struct TtsManager {
     data_dir: PathBuf,
     phonon: Arc<PhononEngine>,
     kokoro: Arc<KokoroEngine>,
+    pocket: Arc<PocketTtsEngine>,
+    chatterbox: Arc<ChatterboxNanoEngine>,
 }
 
 impl TtsManager {
@@ -25,6 +27,8 @@ impl TtsManager {
         Self {
             phonon: Arc::new(PhononEngine::new(data_dir.clone())),
             kokoro: Arc::new(KokoroEngine::new(data_dir.clone())),
+            pocket: Arc::new(PocketTtsEngine::new(data_dir.clone())),
+            chatterbox: Arc::new(ChatterboxNanoEngine::new(data_dir.clone())),
             data_dir,
         }
     }
@@ -71,24 +75,39 @@ impl TtsManager {
         install_engine_with_progress(&self.data_dir, engine_id, hf_token, on_progress).await
     }
 
-    /// Unloads any cached model weights and removes the engine's downloaded files from disk.
+    /// Unloads any cached model weights or sidecar processes and removes downloaded files.
     pub async fn uninstall_engine(&self, engine_id: &str) -> Result<()> {
         match engine_id {
             "phonon-31m" => self.phonon.unload().await,
             "kokoro-82m" => self.kokoro.unload().await,
+            "pocket-tts" => self.pocket.unload().await,
+            "chatterbox-nano" => self.chatterbox.unload().await,
             _ => {}
         }
         uninstall_engine(&self.data_dir, engine_id)
     }
 
     /// Synthesizes text on CPU using the requested installed engine.
-    pub async fn synthesize(&self, engine_id: &str, request: SynthesisRequest) -> Result<PcmAudio> {
+    pub async fn synthesize(
+        &self,
+        engine_id: &str,
+        request: SynthesisRequest,
+        hf_token: Option<String>,
+        idle_unload_mins: u32,
+    ) -> Result<PcmAudio> {
         match engine_id {
             "phonon-31m" => self.phonon.synthesize(request).await,
             "kokoro-82m" => self.kokoro.synthesize(request).await,
-            "pocket-tts" | "chatterbox-nano" => Err(TtsError::EngineNotInstalled(format!(
-                "{engine_id} (Phase 4 uv CPU sidecar)"
-            ))),
+            "pocket-tts" => {
+                self.pocket
+                    .synthesize_with_options(request, hf_token, idle_unload_mins)
+                    .await
+            }
+            "chatterbox-nano" => {
+                self.chatterbox
+                    .synthesize_with_options(request, hf_token, idle_unload_mins)
+                    .await
+            }
             other => Err(TtsError::UnknownEngine(other.to_string())),
         }
     }

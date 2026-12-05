@@ -64,15 +64,26 @@ pub fn TopBar() -> Element {
             if is_note_tab {
                 div { class: "segmented",
                     button {
+                        class: if settings.editor_view_mode == EditorViewMode::Live { "active" } else { "" },
+                        title: "Obsidian-style Live Preview (formatted Markdown with click-to-edit)",
+                        onclick: move |_| {
+                            state.settings.write().editor_view_mode = EditorViewMode::Live;
+                            state.persist_settings();
+                        },
+                        "Live"
+                    }
+                    button {
                         class: if settings.editor_view_mode == EditorViewMode::Edit { "active" } else { "" },
+                        title: "Markdown source editor with formatting toolbar",
                         onclick: move |_| {
                             state.settings.write().editor_view_mode = EditorViewMode::Edit;
                             state.persist_settings();
                         },
-                        "Edit"
+                        "Source"
                     }
                     button {
                         class: if settings.editor_view_mode == EditorViewMode::Split { "active" } else { "" },
+                        title: "Side-by-side Source and Formatted Preview",
                         onclick: move |_| {
                             state.settings.write().editor_view_mode = EditorViewMode::Split;
                             state.persist_settings();
@@ -81,6 +92,7 @@ pub fn TopBar() -> Element {
                     }
                     button {
                         class: if settings.editor_view_mode == EditorViewMode::Preview { "active" } else { "" },
+                        title: "Clean distraction-free Reading view",
                         onclick: move |_| {
                             state.settings.write().editor_view_mode = EditorViewMode::Preview;
                             state.persist_settings();

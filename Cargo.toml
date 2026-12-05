@@ -36,15 +36,19 @@ gemcity-audio = { path = "crates/gemcity-audio" }
 gemcity-tts = { path = "crates/gemcity-tts" }
 
 # Async runtime & traits
-tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util"] }
 async-trait = "0.1"
 futures-util = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json", "http2"] }
 
-# Native Rust CPU TTS Engines (Phase 3)
+# Native Rust CPU TTS Engines (Phase 3) & Managed Sidecar Archives (Phase 4)
 ptts = { version = "0.8", features = ["hf", "hub"] }
 sayd-kokoro = "0.1"
 sayd-misaki-en = "0.1"
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"
 
 # Audio encoding, ID3v2 tagging, and playback
 mp3lame-encoder = "0.3"

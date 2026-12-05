@@ -860,16 +860,45 @@ impl AppState {
         }));
     }
 
-    /// Resolves a vault-relative (or absolute) audio embed path to an absolute filesystem path.
+    /// Resolves a vault-relative, note-relative, Obsidian shortest-path (`![[011.mp3]]`),
+    /// or absolute audio embed path to an absolute filesystem path.
     pub fn resolve_audio_path(&self, raw_path: &str) -> Option<PathBuf> {
         let p = Path::new(raw_path);
         if p.is_absolute() {
             return Some(p.to_path_buf());
         }
-        self.vault
-            .read()
-            .as_ref()
-            .and_then(|v| v.resolve_safe(raw_path).ok())
+        let vault_guard = self.vault.read();
+        let vault = vault_guard.as_ref()?;
+
+        // 1. Direct vault-relative match (e.g. `audio/011.mp3` or `011.mp3`)
+        if let Ok(resolved) = vault.resolve_safe(raw_path)
+            && resolved.is_file()
+        {
+            return Some(resolved);
+        }
+
+        // 2. Relative to the active note's parent folder
+        if let Some(active_rel) = self.active_note_path.read().as_deref()
+            && let Some((parent_dir, _)) = active_rel.rsplit_once('/')
+        {
+            let rel_candidate = format!("{parent_dir}/{raw_path}");
+            if let Ok(resolved) = vault.resolve_safe(&rel_candidate)
+                && resolved.is_file()
+            {
+                return Some(resolved);
+            }
+        }
+
+        // 3. Obsidian shortest-path match anywhere in the vault tree (e.g. `![[011.mp3]]`)
+        let target_norm = raw_path.replace('\\', "/").to_lowercase();
+        let tree = self.vault_tree.read();
+        if let Some(rel) = find_audio_rel_in_tree(&tree, &target_norm)
+            && let Ok(resolved) = vault.resolve_safe(&rel)
+        {
+            return Some(resolved);
+        }
+
+        vault.resolve_safe(raw_path).ok()
     }
 
     /// Starts a one-click CPU-first installation for `engine_id` with live streaming progress.
@@ -1031,9 +1060,13 @@ impl AppState {
         )));
 
         let player = self.audio_player.read().clone();
+        let hf_token = self.settings.read().huggingface_token.clone();
+        let idle_mins = self.settings.read().sidecar_idle_unload_mins;
         let mut state = *self;
         spawn(async move {
-            let res = manager.synthesize(&engine_id, req).await;
+            let res = manager
+                .synthesize(&engine_id, req, hf_token, idle_mins)
+                .await;
             state.synthesizing_message.set(None);
             match res {
                 Ok(pcm) => {
@@ -1149,9 +1182,14 @@ impl AppState {
             "Synthesizing MP3 on CPU with {engine_name} ({threads} threads)..."
         ));
 
+        let hf_token = self.settings.read().huggingface_token.clone();
+        let idle_mins = self.settings.read().sidecar_idle_unload_mins;
         let mut state = *self;
         spawn(async move {
-            let pcm = match manager.synthesize(&engine_id, req).await {
+            let pcm = match manager
+                .synthesize(&engine_id, req, hf_token, idle_mins)
+                .await
+            {
                 Ok(p) => p,
                 Err(err) => {
                     state.synthesizing_message.set(None);
@@ -1276,6 +1314,27 @@ fn focus_element_select_all(element_id: &'static str) {
         );
         let _ = document::eval(&js).await;
     });
+}
+
+fn find_audio_rel_in_tree(entries: &[VaultEntry], target_lower: &str) -> Option<String> {
+    let suffix = format!("/{target_lower}");
+    for entry in entries {
+        if entry.kind == gemcity_core::VaultEntryKind::Audio {
+            let rel_lower = entry.rel_path.to_lowercase();
+            if rel_lower == target_lower
+                || rel_lower.ends_with(&suffix)
+                || entry.name.to_lowercase() == target_lower
+            {
+                return Some(entry.rel_path.clone());
+            }
+        }
+        if !entry.children.is_empty()
+            && let Some(found) = find_audio_rel_in_tree(&entry.children, target_lower)
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn slugify(input: &str) -> String {

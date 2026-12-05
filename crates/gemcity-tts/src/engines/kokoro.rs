@@ -10,7 +10,11 @@ use crate::catalog::{EngineDescriptor, InstallStatus, VoiceDescriptor, find_engi
 use crate::chunker::split_for_cpu_streaming;
 use crate::engine::{SynthesisRequest, TtsEngine};
 use crate::error::{Result, TtsError};
-use crate::installer::{detect_install_status, engine_dir, ensure_kokoro_voice};
+use crate::installer::{
+    detect_install_status, engine_dir, ensure_kokoro_voice, ensure_onnxruntime_dylib,
+};
+
+static ORT_INITIALIZED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 struct CachedKokoro {
     engine: Kokoro,
@@ -65,6 +69,9 @@ impl TtsEngine for KokoroEngine {
             return Err(TtsError::EngineNotInstalled("kokoro-82m".into()));
         }
 
+        // Ensure ONNX Runtime shared library exists locally (auto-repairs pre-existing installs)
+        let ort_dylib = ensure_onnxruntime_dylib(&self.data_dir, |_, _| {}).await?;
+
         let voice_id = if request.voice_id.trim().is_empty() {
             "af_heart".to_string()
         } else {
@@ -87,10 +94,19 @@ impl TtsEngine for KokoroEngine {
         let british = voice_id.starts_with("bf_") || voice_id.starts_with("bm_");
 
         tokio::task::spawn_blocking(move || {
+            if ORT_INITIALIZED.get().is_none() {
+                let builder = ort::init_from(&ort_dylib).map_err(|e| {
+                    TtsError::Runtime(format!(
+                        "Failed to load ONNX Runtime library at {}: {e}",
+                        ort_dylib.display()
+                    ))
+                })?;
+                let _ = builder.commit();
+                let _ = ORT_INITIALIZED.set(());
+            }
+
             let mut guard = cache.blocking_lock();
-            let needs_reload = guard
-                .as_ref()
-                .is_none_or(|c| c.threads != threads);
+            let needs_reload = guard.as_ref().is_none_or(|c| c.threads != threads);
             if needs_reload {
                 tracing::info!(
                     "Loading Kokoro-82M ONNX CPU ({threads} threads) from {}",

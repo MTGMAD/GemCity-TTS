@@ -17,9 +17,14 @@ pub enum ThemeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EditorViewMode {
-    Edit,
+    /// Obsidian-style Live Preview: formatted Markdown with click-to-edit blocks & inline players.
     #[default]
+    Live,
+    /// Raw Markdown source editor with formatting toolbar.
+    Edit,
+    /// Side-by-side Markdown source editor and formatted preview.
     Split,
+    /// Clean read-only formatted story view with inline audio players.
     Preview,
 }
 
@@ -96,7 +101,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Dark,
-            editor_view_mode: EditorViewMode::Split,
+            editor_view_mode: EditorViewMode::Live,
             left_sidebar_open: true,
             right_sidebar_open: true,
             left_sidebar_width_px: 256.0,

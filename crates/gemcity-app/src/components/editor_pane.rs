@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use gemcity_core::{
-    AudioEmbed, DocumentStats, EditorViewMode, MarkdownBlock, extract_audio_embeds,
-    split_markdown_blocks,
+    AudioEmbed, DocumentStats, EditorViewMode, LiveBlockKind, MarkdownBlock, extract_audio_embeds,
+    split_live_markdown_blocks, split_markdown_blocks,
 };
 use std::collections::BTreeSet;
 
@@ -51,6 +51,13 @@ pub fn EditorPane() -> Element {
                     }
                 },
 
+                Some(tab) if view_mode == EditorViewMode::Live => rsx! {
+                    LiveMarkdownPane {
+                        key: "live-{tab.rel_path}",
+                        rel_path: tab.rel_path,
+                    }
+                },
+
                 Some(tab) => {
                     let show_editor = matches!(view_mode, EditorViewMode::Edit | EditorViewMode::Split);
                     let show_preview = matches!(view_mode, EditorViewMode::Split | EditorViewMode::Preview);
@@ -90,7 +97,10 @@ pub fn EditorPane() -> Element {
                                             },
                                         }
 
-                                        // In-Note Audio Player dock — playable right inside the note even in Edit mode
+                                        // Clean Markdown Formatting Toolbar
+                                        MarkdownFormatToolbar {}
+
+                                        // In-Note Audio Player dock — playable right inside the note even in Source mode
                                         if !note_embeds.is_empty() {
                                             div { class: "note-audio-dock",
                                                 for (idx, embed) in note_embeds.iter().enumerate() {
@@ -114,13 +124,20 @@ pub fn EditorPane() -> Element {
                                             },
                                             onkeydown: move |evt| {
                                                 if evt.modifiers().ctrl() || evt.modifiers().meta() {
-                                                    if evt.key() == Key::Character("s".to_string()) {
+                                                    let key = evt.key();
+                                                    if key == Key::Character("s".to_string()) {
                                                         evt.prevent_default();
                                                         state.save_active_note_now();
-                                                    } else if evt.key() == Key::Character("n".to_string()) {
+                                                    } else if key == Key::Character("n".to_string()) {
                                                         evt.prevent_default();
                                                         let folder = state.selected_folder.read().clone();
                                                         state.create_note_in(folder.as_deref());
+                                                    } else if key == Key::Character("b".to_string()) {
+                                                        evt.prevent_default();
+                                                        apply_markdown_wrap(state, "**", "**", "bold text");
+                                                    } else if key == Key::Character("i".to_string()) {
+                                                        evt.prevent_default();
+                                                        apply_markdown_wrap(state, "*", "*", "italic text");
                                                     }
                                                 }
                                             },
@@ -164,6 +181,17 @@ pub fn EditorPane() -> Element {
                                             }));
                                         });
                                     },
+                                    onmouseup: move |_| {
+                                        spawn(async move {
+                                            let selected = read_window_selection().await;
+                                            state.selected_text.set(selected);
+                                        });
+                                    },
+                                    if !show_editor {
+                                        div { class: "preview-note-header",
+                                            h1 { class: "preview-note-title", "{title_draft}" }
+                                        }
+                                    }
                                     if preview_blocks.is_empty() {
                                         div {
                                             class: "markdown-prose",
@@ -173,6 +201,12 @@ pub fn EditorPane() -> Element {
                                     } else {
                                         for (idx, block) in preview_blocks.into_iter().enumerate() {
                                             match block {
+                                                MarkdownBlock::Frontmatter(props) => rsx! {
+                                                    FrontmatterBar {
+                                                        key: "fm-{idx}",
+                                                        properties: props,
+                                                    }
+                                                },
                                                 MarkdownBlock::Html(html) => rsx! {
                                                     div {
                                                         key: "html-{idx}",
@@ -198,6 +232,372 @@ pub fn EditorPane() -> Element {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Obsidian-style Live Preview: renders formatted Markdown blocks and inline audio players
+/// while allowing instant click-to-edit on any paragraph, heading, quote, list, or frontmatter.
+#[component]
+fn LiveMarkdownPane(rel_path: String) -> Element {
+    let mut state = use_context::<AppState>();
+    let mut editing_idx = use_signal(|| Option::<usize>::None);
+    let mut editing_draft = use_signal(String::new);
+    let mut editing_range = use_signal(|| (0usize, 0usize));
+
+    let title_draft = state.active_note_title_draft.read().clone();
+    let content = state.editor_content.read().clone();
+    let manifest = state.vault_manifest.read().clone();
+
+    let blocks = split_live_markdown_blocks(&content);
+    let embedded_paths: BTreeSet<String> = extract_audio_embeds(&content)
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    let extra_manifest_audio: Vec<AudioEmbed> = manifest
+        .exports
+        .values()
+        .filter(|rec| {
+            rec.source_note_rel_path.as_deref() == Some(rel_path.as_str())
+                && !embedded_paths.contains(&rec.audio_rel_path)
+        })
+        .map(|rec| AudioEmbed {
+            label: rec.title.clone(),
+            path: rec.audio_rel_path.clone(),
+        })
+        .collect();
+
+    let commit_active_block = move |mut st: AppState,
+                                    mut edit_idx: Signal<Option<usize>>,
+                                    draft: Signal<String>,
+                                    range: Signal<(usize, usize)>| {
+        if edit_idx.read().is_some() {
+            let (start, end) = *range.read();
+            let replacement = draft.read().clone();
+            let cur = st.editor_content.read().clone();
+            if start <= end && end <= cur.len() && cur.is_char_boundary(start) && cur.is_char_boundary(end)
+            {
+                let mut updated = String::with_capacity(cur.len() + replacement.len());
+                updated.push_str(&cur[..start]);
+                updated.push_str(&replacement);
+                updated.push_str(&cur[end..]);
+                if updated != cur {
+                    st.editor_content.set(updated);
+                    st.editor_dirty.set(true);
+                    st.save_active_note_if_dirty();
+                }
+            }
+            edit_idx.set(None);
+        }
+    };
+
+    let active_edit = *editing_idx.read();
+
+    rsx! {
+        div {
+            class: "live-editor-scroll",
+            oncontextmenu: move |evt| {
+                evt.prevent_default();
+                let coords = evt.client_coordinates();
+                spawn(async move {
+                    let selected = read_window_selection().await;
+                    state.selected_text.set(selected.clone());
+                    state.context_menu.set(Some(ContextMenuState {
+                        x: coords.x,
+                        y: coords.y,
+                        selected_text: selected,
+                    }));
+                });
+            },
+            onmouseup: move |_| {
+                spawn(async move {
+                    let selected = read_window_selection().await;
+                    state.selected_text.set(selected);
+                });
+            },
+
+            div { class: "live-editor-inner",
+                // Inline editable Note Title
+                input {
+                    id: "note-title-input",
+                    class: "note-title-input",
+                    placeholder: "Untitled",
+                    value: "{title_draft}",
+                    oninput: move |evt| state.active_note_title_draft.set(evt.value()),
+                    onblur: move |_| state.commit_active_note_title(),
+                    onkeydown: move |evt| {
+                        if evt.key() == Key::Enter {
+                            evt.prevent_default();
+                            state.commit_active_note_title();
+                        }
+                    },
+                }
+
+                // Any audio exported from this note that isn't explicitly embedded in the body
+                if !extra_manifest_audio.is_empty() {
+                    div { class: "note-audio-dock",
+                        for (idx, embed) in extra_manifest_audio.iter().enumerate() {
+                            InlineAudioCard {
+                                key: "live-extra-audio-{idx}-{embed.path}",
+                                embed: embed.clone(),
+                                record: manifest.get_export(&embed.path).cloned(),
+                            }
+                        }
+                    }
+                }
+
+                if blocks.is_empty() && active_edit.is_none() {
+                    div {
+                        class: "live-empty-prompt",
+                        onclick: move |_| {
+                            let len = state.editor_content.read().len();
+                            editing_range.set((len, len));
+                            editing_draft.set(String::new());
+                            editing_idx.set(Some(0));
+                            focus_live_block_editor();
+                        },
+                        "Click here to start writing in Markdown (headings, **bold**, *italic*, > quotes, lists, ![[audio.mp3]])..."
+                    }
+                }
+
+                for (idx, block) in blocks.into_iter().enumerate() {
+                    if active_edit == Some(idx) {
+                        {
+                            let line_count = editing_draft.read().lines().count().clamp(2, 18);
+                            rsx! {
+                                div { key: "live-edit-{idx}", class: "live-block-editing",
+                                    textarea {
+                                        id: "live-block-editor",
+                                        class: "live-block-textarea",
+                                        rows: "{line_count}",
+                                        value: "{editing_draft}",
+                                        oninput: move |evt| editing_draft.set(evt.value()),
+                                        onblur: move |_| {
+                                            commit_active_block(state, editing_idx, editing_draft, editing_range);
+                                        },
+                                        onkeydown: move |evt| {
+                                            if evt.key() == Key::Escape {
+                                                evt.prevent_default();
+                                                commit_active_block(state, editing_idx, editing_draft, editing_range);
+                                            } else if (evt.modifiers().ctrl() || evt.modifiers().meta())
+                                                && evt.key() == Key::Character("s".to_string())
+                                            {
+                                                evt.prevent_default();
+                                                commit_active_block(state, editing_idx, editing_draft, editing_range);
+                                                state.save_active_note_now();
+                                            }
+                                        },
+                                    }
+                                    div { class: "live-block-hint",
+                                        "Editing Markdown block · Click outside or press Esc to render"
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        match block.kind {
+                            LiveBlockKind::Frontmatter(props) => {
+                                let raw = block.raw.clone();
+                                let start = block.start;
+                                let end = block.end;
+                                rsx! {
+                                    div {
+                                        key: "live-fm-{idx}",
+                                        class: "live-block-wrapper",
+                                        title: "Click to edit YAML frontmatter",
+                                        onclick: move |_| {
+                                            commit_active_block(state, editing_idx, editing_draft, editing_range);
+                                            editing_range.set((start, end));
+                                            editing_draft.set(raw.clone());
+                                            editing_idx.set(Some(idx));
+                                            focus_live_block_editor();
+                                        },
+                                        FrontmatterBar { properties: props }
+                                    }
+                                }
+                            }
+                            LiveBlockKind::AudioPlayer(embed) => {
+                                let record = manifest.get_export(&embed.path).cloned();
+                                rsx! {
+                                    div { key: "live-audio-{idx}-{embed.path}", class: "live-audio-block",
+                                        InlineAudioCard { embed, record }
+                                    }
+                                }
+                            }
+                            LiveBlockKind::FormattedHtml(html) => {
+                                let raw = block.raw.clone();
+                                let start = block.start;
+                                let end = block.end;
+                                rsx! {
+                                    div {
+                                        key: "live-html-{idx}",
+                                        class: "live-block-wrapper markdown-prose",
+                                        onclick: move |_| {
+                                            let raw_clone = raw.clone();
+                                            spawn(async move {
+                                                // Don't interrupt if user was highlighting text for TTS
+                                                let sel = read_window_selection().await;
+                                                if !sel.trim().is_empty() {
+                                                    return;
+                                                }
+                                                commit_active_block(state, editing_idx, editing_draft, editing_range);
+                                                editing_range.set((start, end));
+                                                editing_draft.set(raw_clone);
+                                                editing_idx.set(Some(idx));
+                                                focus_live_block_editor();
+                                            });
+                                        },
+                                        dangerous_inner_html: "{html}",
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // If appending a brand-new block at the end
+                if active_edit == Some(usize::MAX) {
+                    div { class: "live-block-editing",
+                        textarea {
+                            id: "live-block-editor",
+                            class: "live-block-textarea",
+                            rows: "3",
+                            placeholder: "Write Markdown paragraph...",
+                            value: "{editing_draft}",
+                            oninput: move |evt| editing_draft.set(evt.value()),
+                            onblur: move |_| {
+                                commit_active_block(state, editing_idx, editing_draft, editing_range);
+                            },
+                            onkeydown: move |evt| {
+                                if evt.key() == Key::Escape {
+                                    evt.prevent_default();
+                                    commit_active_block(state, editing_idx, editing_draft, editing_range);
+                                }
+                            },
+                        }
+                    }
+                } else {
+                    div {
+                        class: "live-add-block",
+                        onclick: move |_| {
+                            commit_active_block(state, editing_idx, editing_draft, editing_range);
+                            let mut cur = state.editor_content.read().clone();
+                            if !cur.is_empty() && !cur.ends_with("\n\n") {
+                                if !cur.ends_with('\n') {
+                                    cur.push('\n');
+                                }
+                                cur.push('\n');
+                                state.editor_content.set(cur.clone());
+                            }
+                            let end_pos = cur.len();
+                            editing_range.set((end_pos, end_pos));
+                            editing_draft.set(String::new());
+                            editing_idx.set(Some(usize::MAX));
+                            focus_live_block_editor();
+                        },
+                        "+ Click to add paragraph..."
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn FrontmatterBar(properties: Vec<(String, String)>) -> Element {
+    if properties.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "frontmatter-bar",
+            for (k, v) in properties {
+                div { key: "fm-{k}", class: "frontmatter-chip",
+                    span { class: "frontmatter-key", "{k}" }
+                    if !v.is_empty() {
+                        span { class: "frontmatter-val", "{v}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn MarkdownFormatToolbar() -> Element {
+    let state = use_context::<AppState>();
+    rsx! {
+        div { class: "md-format-toolbar",
+            button {
+                class: "md-fmt-btn",
+                title: "Heading 1",
+                onclick: move |_| apply_markdown_wrap(state, "# ", "", "Heading 1"),
+                "H1"
+            }
+            button {
+                class: "md-fmt-btn",
+                title: "Heading 2",
+                onclick: move |_| apply_markdown_wrap(state, "## ", "", "Heading 2"),
+                "H2"
+            }
+            button {
+                class: "md-fmt-btn",
+                title: "Heading 3",
+                onclick: move |_| apply_markdown_wrap(state, "### ", "", "Heading 3"),
+                "H3"
+            }
+            span { class: "md-fmt-sep" }
+            button {
+                class: "md-fmt-btn",
+                style: "font-weight: 700;",
+                title: "Bold (Ctrl+B)",
+                onclick: move |_| apply_markdown_wrap(state, "**", "**", "bold text"),
+                "B"
+            }
+            button {
+                class: "md-fmt-btn",
+                style: "font-style: italic;",
+                title: "Italic (Ctrl+I)",
+                onclick: move |_| apply_markdown_wrap(state, "*", "*", "italic text"),
+                "I"
+            }
+            button {
+                class: "md-fmt-btn",
+                style: "text-decoration: line-through;",
+                title: "Strikethrough",
+                onclick: move |_| apply_markdown_wrap(state, "~~", "~~", "strikethrough"),
+                "S"
+            }
+            button {
+                class: "md-fmt-btn",
+                title: "Highlight (==text==)",
+                onclick: move |_| apply_markdown_wrap(state, "==", "==", "highlight"),
+                "=="
+            }
+            span { class: "md-fmt-sep" }
+            button {
+                class: "md-fmt-btn",
+                title: "Blockquote",
+                onclick: move |_| apply_markdown_wrap(state, "> ", "", "Quote"),
+                "Quote"
+            }
+            button {
+                class: "md-fmt-btn",
+                title: "Bullet List",
+                onclick: move |_| apply_markdown_wrap(state, "- ", "", "List item"),
+                "List"
+            }
+            button {
+                class: "md-fmt-btn",
+                title: "Inline Code",
+                onclick: move |_| apply_markdown_wrap(state, "`", "`", "code"),
+                "Code"
+            }
+            button {
+                class: "md-fmt-btn",
+                title: "Horizontal Divider",
+                onclick: move |_| apply_markdown_wrap(state, "\n---\n", "", ""),
+                "HR"
             }
         }
     }
@@ -929,3 +1329,56 @@ async fn read_window_selection() -> String {
         Err(_) => String::new(),
     }
 }
+
+fn focus_live_block_editor() {
+    spawn(async move {
+        let js = r"
+            requestAnimationFrame(() => {
+                const el = document.getElementById('live-block-editor');
+                if (el) {
+                    el.focus();
+                    const end = el.value.length;
+                    el.setSelectionRange(end, end);
+                }
+            });
+        ";
+        let _ = document::eval(js).await;
+    });
+}
+
+fn apply_markdown_wrap(
+    mut state: AppState,
+    prefix: &'static str,
+    suffix: &'static str,
+    placeholder: &'static str,
+) {
+    spawn(async move {
+        let prefix_json = serde_json::to_string(prefix).unwrap_or_else(|_| "\"\"".to_string());
+        let suffix_json = serde_json::to_string(suffix).unwrap_or_else(|_| "\"\"".to_string());
+        let placeholder_json =
+            serde_json::to_string(placeholder).unwrap_or_else(|_| "\"\"".to_string());
+        let js = format!(
+            r"
+            const el = document.getElementById('story-editor');
+            if (!el) return null;
+            const start = el.selectionStart ?? el.value.length;
+            const end = el.selectionEnd ?? el.value.length;
+            const selected = el.value.substring(start, end) || {placeholder_json};
+            const inserted = {prefix_json} + selected + {suffix_json};
+            const next = el.value.substring(0, start) + inserted + el.value.substring(end);
+            el.value = next;
+            el.focus();
+            const selStart = start + ({prefix_json}).length;
+            el.setSelectionRange(selStart, selStart + selected.length);
+            return next;
+            "
+        );
+        if let Ok(val) = document::eval(&js).await
+            && let Some(updated) = val.as_str()
+        {
+            state.editor_content.set(updated.to_string());
+            state.editor_dirty.set(true);
+        }
+    });
+}
+
