@@ -53,7 +53,12 @@ pub fn TopBar() -> Element {
                     button {
                         class: "btn btn-sm btn-ghost",
                         title: "Save note (Ctrl+S)",
-                        onclick: move |_| state.save_active_note_now(),
+                        onclick: move |_| {
+                            spawn(async move {
+                                flush_rich_editor(&mut state).await;
+                                state.save_active_note_now();
+                            });
+                        },
                         Icon { kind: IconKind::Save, size: 13 }
                         "Save"
                     }
@@ -65,28 +70,37 @@ pub fn TopBar() -> Element {
                 div { class: "segmented",
                     button {
                         class: if settings.editor_view_mode == EditorViewMode::Live { "active" } else { "" },
-                        title: "Obsidian-style Live Preview (formatted Markdown with click-to-edit)",
+                        title: "Continuous Rich Markdown Editor with sticky toolbar & live shortcuts",
                         onclick: move |_| {
-                            state.settings.write().editor_view_mode = EditorViewMode::Live;
-                            state.persist_settings();
+                            spawn(async move {
+                                flush_rich_editor(&mut state).await;
+                                state.settings.write().editor_view_mode = EditorViewMode::Live;
+                                state.persist_settings();
+                            });
                         },
-                        "Live"
+                        "Edit"
                     }
                     button {
                         class: if settings.editor_view_mode == EditorViewMode::Edit { "active" } else { "" },
-                        title: "Markdown source editor with formatting toolbar",
+                        title: "Raw Markdown source editor",
                         onclick: move |_| {
-                            state.settings.write().editor_view_mode = EditorViewMode::Edit;
-                            state.persist_settings();
+                            spawn(async move {
+                                flush_rich_editor(&mut state).await;
+                                state.settings.write().editor_view_mode = EditorViewMode::Edit;
+                                state.persist_settings();
+                            });
                         },
                         "Source"
                     }
                     button {
                         class: if settings.editor_view_mode == EditorViewMode::Split { "active" } else { "" },
-                        title: "Side-by-side Source and Formatted Preview",
+                        title: "Side-by-side Source and Formatted Reading preview",
                         onclick: move |_| {
-                            state.settings.write().editor_view_mode = EditorViewMode::Split;
-                            state.persist_settings();
+                            spawn(async move {
+                                flush_rich_editor(&mut state).await;
+                                state.settings.write().editor_view_mode = EditorViewMode::Split;
+                                state.persist_settings();
+                            });
                         },
                         "Split"
                     }
@@ -94,8 +108,11 @@ pub fn TopBar() -> Element {
                         class: if settings.editor_view_mode == EditorViewMode::Preview { "active" } else { "" },
                         title: "Clean distraction-free Reading view",
                         onclick: move |_| {
-                            state.settings.write().editor_view_mode = EditorViewMode::Preview;
-                            state.persist_settings();
+                            spawn(async move {
+                                flush_rich_editor(&mut state).await;
+                                state.settings.write().editor_view_mode = EditorViewMode::Preview;
+                                state.persist_settings();
+                            });
                         },
                         "Reading"
                     }
@@ -152,3 +169,15 @@ pub fn TopBar() -> Element {
         }
     }
 }
+
+async fn flush_rich_editor(state: &mut AppState) {
+    let js = "return window.__gemcitySerializeMd ? window.__gemcitySerializeMd() : null;";
+    if let Ok(val) = document::eval(js).await
+        && let Some(md) = val.as_str()
+        && *state.editor_content.peek() != md
+    {
+        state.editor_content.set(md.to_string());
+        state.editor_dirty.set(true);
+    }
+}
+

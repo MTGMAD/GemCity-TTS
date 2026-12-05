@@ -110,6 +110,72 @@ pub fn extract_frontmatter(markdown: &str) -> Option<(Vec<(String, String)>, usi
     Some((props, end_byte))
 }
 
+/// Output prepared for the continuous rich Markdown editor:
+/// - `raw_frontmatter`: exact leading YAML frontmatter (preserved verbatim on save)
+/// - `frontmatter_props`: parsed key-value pairs for the properties bar
+/// - `body_html`: clean semantic HTML with `data-md-raw` markers on wikilinks & audio embeds
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RichEditorDocument {
+    pub raw_frontmatter: String,
+    pub frontmatter_props: Vec<(String, String)>,
+    pub body_html: String,
+}
+
+/// Prepares a Markdown document for the unified continuous rich Markdown editor.
+/// Preserves YAML frontmatter verbatim, keeps `[[wikilinks]]` round-trip safe, and wraps
+/// standalone audio embeds (`![[011.mp3]]` / `![Label](audio.mp3)`) in clean non-editable tokens.
+pub fn prepare_rich_editor_document(markdown: &str) -> RichEditorDocument {
+    let (raw_frontmatter, frontmatter_props, body) =
+        if let Some((props, end_byte)) = extract_frontmatter(markdown) {
+            (
+                markdown[..end_byte].to_string(),
+                props,
+                &markdown[end_byte..],
+            )
+        } else {
+            (String::new(), Vec::new(), markdown)
+        };
+
+    let mut html_out = String::with_capacity(body.len() * 2 + 64);
+    let mut current_md = String::new();
+
+    for line in body.lines() {
+        if let Some(embed) = parse_standalone_audio_embed(line) {
+            if !current_md.trim().is_empty() {
+                html_out.push_str(&render_markdown_html(&current_md));
+                current_md.clear();
+            }
+            let raw_escaped = escape_html_attr(line.trim());
+            let label_escaped = escape_html_basic(&embed.label);
+            let path_escaped = escape_html_basic(&embed.path);
+            html_out.push_str("<div class=\"md-embed-token\" contenteditable=\"false\" data-md-raw=\"");
+            html_out.push_str(&raw_escaped);
+            html_out.push_str("\"><span class=\"md-embed-badge\">AUDIO</span><span class=\"md-embed-label\">");
+            html_out.push_str(&label_escaped);
+            html_out.push_str("</span><span class=\"md-embed-path\">");
+            html_out.push_str(&path_escaped);
+            html_out.push_str("</span></div>\n");
+        } else {
+            current_md.push_str(line);
+            current_md.push('\n');
+        }
+    }
+
+    if !current_md.trim().is_empty() {
+        html_out.push_str(&render_markdown_html(&current_md));
+    }
+
+    if html_out.trim().is_empty() {
+        html_out.push_str("<p><br></p>");
+    }
+
+    RichEditorDocument {
+        raw_frontmatter,
+        frontmatter_props,
+        body_html: html_out,
+    }
+}
+
 /// Renders Markdown into clean HTML using `CommonMark` + GFM + Obsidian extensions:
 /// - Preserves single line breaks inside paragraphs (`SoftBreak -> HardBreak`, Obsidian prose mode)
 /// - Renders `==highlighted text==` as `<mark>`
@@ -429,11 +495,14 @@ fn transform_obsidian_inline_line(line: &str) -> String {
                 if let Some(rel_end) = line[i + 2..].find("]]") {
                     let inner = &line[i + 2..i + 2 + rel_end];
                     if !inner.is_empty() && !inner.contains('\n') {
+                        let raw_wiki = &line[i..i + 2 + rel_end + 2];
                         let display = match inner.split_once('|') {
                             Some((_, alias)) => alias.trim(),
                             None => inner.trim(),
                         };
-                        out.push_str("<span class=\"md-wikilink\">");
+                        out.push_str("<span class=\"md-wikilink\" data-md-raw=\"");
+                        out.push_str(&escape_html_attr(raw_wiki));
+                        out.push_str("\">");
                         out.push_str(&escape_html_basic(display));
                         out.push_str("</span>");
                         i = i + 2 + rel_end + 2;
@@ -455,6 +524,10 @@ fn escape_html_basic(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+fn escape_html_attr(s: &str) -> String {
+    escape_html_basic(s).replace('"', "&quot;")
 }
 
 /// Converts Markdown into clean plain text suitable for TTS engines while preserving
@@ -590,7 +663,9 @@ mod tests {
         let html = render_markdown_html(md);
         assert!(html.contains("<br />"));
         assert!(html.contains("<mark>glow</mark>"));
-        assert!(html.contains("<span class=\"md-wikilink\">her</span>"));
+        assert!(html.contains("class=\"md-wikilink\""));
+        assert!(html.contains("data-md-raw=\"[[Wendy|her]]\""));
+        assert!(html.contains(">her</span>"));
     }
 
     #[test]

@@ -675,43 +675,56 @@ input[type="range"] {
 .markdown-textarea {
     flex: 1;
     width: 100%;
+    min-height: 60vh;
     resize: none;
     border: none;
     outline: none;
     background: transparent;
     color: var(--text-primary);
-    font-family: var(--font-sans);
-    font-size: 15px;
-    line-height: 1.78;
-    padding: 8px 0 36px;
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    line-height: 1.75;
+    padding: 8px 0 64px;
 }
 
 .markdown-textarea::placeholder {
     color: var(--text-muted);
 }
 
-/* Markdown Formatting Toolbar (Source & Split modes) */
+/* Unified Rich Markdown Editor Shell — Toolbar stays pinned while content scrolls */
+.rich-editor-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg-canvas);
+}
+
+/* Sticky Markdown Formatting Toolbar pinned permanently at the top of the editor */
 .md-format-toolbar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 3px;
-    padding: 4px 0 8px;
-    margin-bottom: 6px;
+    gap: 2px;
+    padding: 6px 14px;
+    background: var(--bg-header);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
+    user-select: none;
+    z-index: 5;
 }
 
 .md-fmt-btn {
-    height: 24px;
-    min-width: 26px;
-    padding: 0 7px;
+    height: 26px;
+    min-width: 28px;
+    padding: 0 8px;
     border-radius: var(--radius-xs);
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-secondary);
     font-family: var(--font-sans);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
     cursor: pointer;
     transition: background 0.12s, color 0.12s, border-color 0.12s;
@@ -723,92 +736,89 @@ input[type="range"] {
     border-color: var(--border);
 }
 
-.md-fmt-sep {
-    width: 1px;
-    height: 14px;
-    background: var(--border);
-    margin: 0 4px;
+.md-fmt-btn:active {
+    background: var(--bg-active);
+    color: var(--text-primary);
 }
 
-/* Obsidian-style Live Preview Editor */
-.live-editor-scroll {
+.md-fmt-sep {
+    width: 1px;
+    height: 15px;
+    background: var(--border-strong);
+    margin: 0 5px;
+}
+
+/* Single continuous scrollable viewport under the pinned toolbar */
+.editor-scroll-viewport {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 24px 36px 72px;
-    background: var(--bg-canvas);
-}
-
-.live-editor-inner {
-    max-width: 760px;
-    margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: 2px;
 }
 
-.live-block-wrapper {
-    border-radius: var(--radius-xs);
-    padding: 2px 6px;
-    margin: 0 -6px;
+.rich-editor-page {
+    width: 100%;
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 26px 36px 96px;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+}
+
+/* Continuous Obsidian-style rich editable Markdown surface */
+.rich-md-editor {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    min-height: 55vh;
+    outline: none;
     cursor: text;
-    transition: background 0.12s;
+    caret-color: var(--accent-hover);
 }
 
-.live-block-wrapper:hover {
-    background: var(--bg-hover);
+.rich-md-editor:empty::before {
+    content: attr(data-placeholder);
+    color: var(--text-muted);
+    pointer-events: none;
 }
 
-.live-block-editing {
-    margin: 4px -6px;
-    padding: 8px 10px 6px;
+/* Preserved audio embed badge inside continuous rich editor */
+.md-embed-token {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0;
+    padding: 5px 10px;
     border-radius: var(--radius-sm);
     background: var(--bg-sidebar);
-    border: 1px solid var(--accent);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.live-block-textarea {
-    width: 100%;
-    resize: vertical;
-    border: none;
-    outline: none;
-    background: transparent;
-    color: var(--text-primary);
-    font-family: var(--font-mono);
-    font-size: 13.5px;
-    line-height: 1.65;
-}
-
-.live-block-hint {
-    font-size: 10.5px;
-    color: var(--text-muted);
+    border: 1px solid var(--border-strong);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    color: var(--text-secondary);
     user-select: none;
 }
 
-.live-audio-block {
-    margin: 6px 0;
+.md-embed-badge {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--accent-hover);
+    background: var(--accent-soft);
+    padding: 1px 6px;
+    border-radius: 3px;
 }
 
-.live-empty-prompt,
-.live-add-block {
-    margin-top: 14px;
-    padding: 12px 10px;
-    border-radius: var(--radius-xs);
+.md-embed-label {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.md-embed-path {
+    font-family: var(--font-mono);
+    font-size: 11px;
     color: var(--text-muted);
-    font-size: 13.5px;
-    cursor: text;
-    border: 1px dashed transparent;
-    transition: border-color 0.12s, background 0.12s, color 0.12s;
-}
-
-.live-empty-prompt:hover,
-.live-add-block:hover {
-    border-color: var(--border-strong);
-    background: var(--bg-hover);
-    color: var(--text-secondary);
 }
 
 /* YAML Frontmatter Properties Bar */

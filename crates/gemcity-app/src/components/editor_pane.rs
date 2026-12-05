@@ -1,12 +1,14 @@
 use dioxus::prelude::*;
 use gemcity_core::{
-    AudioEmbed, DocumentStats, EditorViewMode, LiveBlockKind, MarkdownBlock, extract_audio_embeds,
-    split_live_markdown_blocks, split_markdown_blocks,
+    AudioEmbed, DocumentStats, EditorViewMode, MarkdownBlock, extract_audio_embeds,
+    prepare_rich_editor_document, split_markdown_blocks,
 };
 use std::collections::BTreeSet;
 
 use crate::icons::{Icon, IconKind};
 use crate::state::{AppState, ContextMenuState, SettingsTab, TabKind, display_note_title};
+
+const RICH_EDITOR_JS: &str = include_str!("../rich_editor.js");
 
 #[component]
 pub fn EditorPane() -> Element {
@@ -52,8 +54,8 @@ pub fn EditorPane() -> Element {
                 },
 
                 Some(tab) if view_mode == EditorViewMode::Live => rsx! {
-                    LiveMarkdownPane {
-                        key: "live-{tab.rel_path}",
+                    RichMarkdownPane {
+                        key: "rich-{tab.rel_path}",
                         rel_path: tab.rel_path,
                     }
                 },
@@ -75,91 +77,94 @@ pub fn EditorPane() -> Element {
                             if show_editor {
                                 div {
                                     class: if show_preview { "editor-column with-divider" } else { "editor-column" },
-                                    div { class: "editor-inner",
-                                        // Obsidian-style Inline Editable Note Title
-                                        input {
-                                            id: "note-title-input",
-                                            class: "note-title-input",
-                                            placeholder: "Untitled",
-                                            value: "{title_draft}",
-                                            oninput: move |evt| state.active_note_title_draft.set(evt.value()),
-                                            onblur: move |_| state.commit_active_note_title(),
-                                            onkeydown: move |evt| {
-                                                if evt.key() == Key::Enter {
-                                                    evt.prevent_default();
-                                                    state.commit_active_note_title();
-                                                    spawn(async move {
-                                                        let _ = document::eval(
-                                                            "const el = document.getElementById('story-editor'); if (el) el.focus();"
-                                                        ).await;
-                                                    });
-                                                }
-                                            },
-                                        }
 
-                                        // Clean Markdown Formatting Toolbar
-                                        MarkdownFormatToolbar {}
+                                    // Pinned sticky formatting toolbar that stays at the top while scrolling
+                                    MarkdownFormatToolbar {}
 
-                                        // In-Note Audio Player dock — playable right inside the note even in Source mode
-                                        if !note_embeds.is_empty() {
-                                            div { class: "note-audio-dock",
-                                                for (idx, embed) in note_embeds.iter().enumerate() {
-                                                    InlineAudioCard {
-                                                        key: "dock-audio-{idx}-{embed.path}",
-                                                        embed: embed.clone(),
-                                                        record: manifest.get_export(&embed.path).cloned(),
+                                    div { class: "editor-scroll-viewport",
+                                        div { class: "editor-inner",
+                                            // Obsidian-style Inline Editable Note Title
+                                            input {
+                                                id: "note-title-input",
+                                                class: "note-title-input",
+                                                placeholder: "Untitled",
+                                                value: "{title_draft}",
+                                                oninput: move |evt| state.active_note_title_draft.set(evt.value()),
+                                                onblur: move |_| state.commit_active_note_title(),
+                                                onkeydown: move |evt| {
+                                                    if evt.key() == Key::Enter {
+                                                        evt.prevent_default();
+                                                        state.commit_active_note_title();
+                                                        spawn(async move {
+                                                            let _ = document::eval(
+                                                                "const el = document.getElementById('story-editor'); if (el) el.focus();"
+                                                            ).await;
+                                                        });
+                                                    }
+                                                },
+                                            }
+
+                                            // In-Note Audio Player dock — playable right inside the note
+                                            if !note_embeds.is_empty() {
+                                                div { class: "note-audio-dock",
+                                                    for (idx, embed) in note_embeds.iter().enumerate() {
+                                                        InlineAudioCard {
+                                                            key: "dock-audio-{idx}-{embed.path}",
+                                                            embed: embed.clone(),
+                                                            record: manifest.get_export(&embed.path).cloned(),
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
 
-                                        textarea {
-                                            id: "story-editor",
-                                            class: "markdown-textarea",
-                                            placeholder: "Start writing your story in Markdown...\n\nRight-click anywhere to Read Selection, Export to MP3 with ID3 tags, or insert emotion tags.",
-                                            value: "{content}",
-                                            oninput: move |evt| {
-                                                state.editor_content.set(evt.value());
-                                                state.editor_dirty.set(true);
-                                            },
-                                            onkeydown: move |evt| {
-                                                if evt.modifiers().ctrl() || evt.modifiers().meta() {
-                                                    let key = evt.key();
-                                                    if key == Key::Character("s".to_string()) {
-                                                        evt.prevent_default();
-                                                        state.save_active_note_now();
-                                                    } else if key == Key::Character("n".to_string()) {
-                                                        evt.prevent_default();
-                                                        let folder = state.selected_folder.read().clone();
-                                                        state.create_note_in(folder.as_deref());
-                                                    } else if key == Key::Character("b".to_string()) {
-                                                        evt.prevent_default();
-                                                        apply_markdown_wrap(state, "**", "**", "bold text");
-                                                    } else if key == Key::Character("i".to_string()) {
-                                                        evt.prevent_default();
-                                                        apply_markdown_wrap(state, "*", "*", "italic text");
+                                            textarea {
+                                                id: "story-editor",
+                                                class: "markdown-textarea",
+                                                placeholder: "Start writing your story in Markdown...\n\nRight-click anywhere to Read Selection, Export to MP3 with ID3 tags, or insert emotion tags.",
+                                                value: "{content}",
+                                                oninput: move |evt| {
+                                                    state.editor_content.set(evt.value());
+                                                    state.editor_dirty.set(true);
+                                                },
+                                                onkeydown: move |evt| {
+                                                    if evt.modifiers().ctrl() || evt.modifiers().meta() {
+                                                        let key = evt.key();
+                                                        if key == Key::Character("s".to_string()) {
+                                                            evt.prevent_default();
+                                                            state.save_active_note_now();
+                                                        } else if key == Key::Character("n".to_string()) {
+                                                            evt.prevent_default();
+                                                            let folder = state.selected_folder.read().clone();
+                                                            state.create_note_in(folder.as_deref());
+                                                        } else if key == Key::Character("b".to_string()) {
+                                                            evt.prevent_default();
+                                                            exec_editor_format(state, "bold");
+                                                        } else if key == Key::Character("i".to_string()) {
+                                                            evt.prevent_default();
+                                                            exec_editor_format(state, "italic");
+                                                        }
                                                     }
-                                                }
-                                            },
-                                            oncontextmenu: move |evt| {
-                                                evt.prevent_default();
-                                                let coords = evt.client_coordinates();
-                                                spawn(async move {
-                                                    let selected = read_editor_selection().await;
-                                                    state.selected_text.set(selected.clone());
-                                                    state.context_menu.set(Some(ContextMenuState {
-                                                        x: coords.x,
-                                                        y: coords.y,
-                                                        selected_text: selected,
-                                                    }));
-                                                });
-                                            },
-                                            onmouseup: move |_| {
-                                                spawn(async move {
-                                                    let selected = read_editor_selection().await;
-                                                    state.selected_text.set(selected);
-                                                });
-                                            },
+                                                },
+                                                oncontextmenu: move |evt| {
+                                                    evt.prevent_default();
+                                                    let coords = evt.client_coordinates();
+                                                    spawn(async move {
+                                                        let selected = read_editor_selection().await;
+                                                        state.selected_text.set(selected.clone());
+                                                        state.context_menu.set(Some(ContextMenuState {
+                                                            x: coords.x,
+                                                            y: coords.y,
+                                                            selected_text: selected,
+                                                        }));
+                                                    });
+                                                },
+                                                onmouseup: move |_| {
+                                                    spawn(async move {
+                                                        let selected = read_editor_selection().await;
+                                                        state.selected_text.set(selected);
+                                                    });
+                                                },
+                                            }
                                         }
                                     }
                                 }
@@ -237,266 +242,154 @@ pub fn EditorPane() -> Element {
     }
 }
 
-/// Obsidian-style Live Preview: renders formatted Markdown blocks and inline audio players
-/// while allowing instant click-to-edit on any paragraph, heading, quote, list, or frontmatter.
+/// Unified, continuous Obsidian-style Rich Markdown Editor with a pinned sticky formatting
+/// toolbar at the top, full live formatting (headings, bold, italic, lists, quotes, dividers,
+/// highlights, code), native undo/redo, and seamless multi-paragraph selection for TTS.
 #[component]
-fn LiveMarkdownPane(rel_path: String) -> Element {
+fn RichMarkdownPane(rel_path: String) -> Element {
     let mut state = use_context::<AppState>();
-    let mut editing_idx = use_signal(|| Option::<usize>::None);
-    let mut editing_draft = use_signal(String::new);
-    let mut editing_range = use_signal(|| (0usize, 0usize));
+    let mut sync_gen = use_signal(|| 0u64);
+    let mut frontmatter_props = use_signal(Vec::<(String, String)>::new);
 
     let title_draft = state.active_note_title_draft.read().clone();
-    let content = state.editor_content.read().clone();
+    let content_for_embeds = state.editor_content.read().clone();
     let manifest = state.vault_manifest.read().clone();
+    let note_embeds = collect_note_audio_embeds(&content_for_embeds, &rel_path, &manifest);
 
-    let blocks = split_live_markdown_blocks(&content);
-    let embedded_paths: BTreeSet<String> = extract_audio_embeds(&content)
-        .into_iter()
-        .map(|e| e.path)
-        .collect();
-    let extra_manifest_audio: Vec<AudioEmbed> = manifest
-        .exports
-        .values()
-        .filter(|rec| {
-            rec.source_note_rel_path.as_deref() == Some(rel_path.as_str())
-                && !embedded_paths.contains(&rec.audio_rel_path)
-        })
-        .map(|rec| AudioEmbed {
-            label: rec.title.clone(),
-            path: rec.audio_rel_path.clone(),
-        })
-        .collect();
+    // Hydrate the continuous contenteditable document ONLY on mount / note switch / audio export
+    // (using `.peek()` on `editor_content` so typing NEVER resets cursor position!)
+    let rel_for_effect = rel_path.clone();
+    use_effect(move || {
+        let _note = rel_for_effect.clone();
+        let _audio_rev = *state.audio_revision.read();
+        let raw_md = state.editor_content.peek().clone();
+        let prepared = prepare_rich_editor_document(&raw_md);
+        frontmatter_props.set(prepared.frontmatter_props);
 
-    let commit_active_block = move |mut st: AppState,
-                                    mut edit_idx: Signal<Option<usize>>,
-                                    draft: Signal<String>,
-                                    range: Signal<(usize, usize)>| {
-        if edit_idx.read().is_some() {
-            let (start, end) = *range.read();
-            let replacement = draft.read().clone();
-            let cur = st.editor_content.read().clone();
-            if start <= end && end <= cur.len() && cur.is_char_boundary(start) && cur.is_char_boundary(end)
-            {
-                let mut updated = String::with_capacity(cur.len() + replacement.len());
-                updated.push_str(&cur[..start]);
-                updated.push_str(&replacement);
-                updated.push_str(&cur[end..]);
-                if updated != cur {
-                    st.editor_content.set(updated);
-                    st.editor_dirty.set(true);
-                    st.save_active_note_if_dirty();
-                }
-            }
-            edit_idx.set(None);
-        }
-    };
+        let html_json =
+            serde_json::to_string(&prepared.body_html).unwrap_or_else(|_| "\"\"".to_string());
+        let fm_json =
+            serde_json::to_string(&prepared.raw_frontmatter).unwrap_or_else(|_| "\"\"".to_string());
 
-    let active_edit = *editing_idx.read();
+        spawn(async move {
+            let init_script = format!(
+                "{RICH_EDITOR_JS}\nrequestAnimationFrame(() => {{ if (window.__gemcityInitRichEditor) window.__gemcityInitRichEditor({html_json}, {fm_json}); }});"
+            );
+            let _ = document::eval(&init_script).await;
+        });
+    });
+
+    let fm_list = frontmatter_props.read().clone();
 
     rsx! {
-        div {
-            class: "live-editor-scroll",
-            oncontextmenu: move |evt| {
-                evt.prevent_default();
-                let coords = evt.client_coordinates();
-                spawn(async move {
-                    let selected = read_window_selection().await;
-                    state.selected_text.set(selected.clone());
-                    state.context_menu.set(Some(ContextMenuState {
-                        x: coords.x,
-                        y: coords.y,
-                        selected_text: selected,
-                    }));
-                });
-            },
-            onmouseup: move |_| {
-                spawn(async move {
-                    let selected = read_window_selection().await;
-                    state.selected_text.set(selected);
-                });
-            },
+        div { class: "rich-editor-shell",
+            // Sticky Markdown Toolbar pinned permanently at the top while scrolling
+            MarkdownFormatToolbar {}
 
-            div { class: "live-editor-inner",
-                // Inline editable Note Title
-                input {
-                    id: "note-title-input",
-                    class: "note-title-input",
-                    placeholder: "Untitled",
-                    value: "{title_draft}",
-                    oninput: move |evt| state.active_note_title_draft.set(evt.value()),
-                    onblur: move |_| state.commit_active_note_title(),
-                    onkeydown: move |evt| {
-                        if evt.key() == Key::Enter {
-                            evt.prevent_default();
-                            state.commit_active_note_title();
-                        }
-                    },
-                }
-
-                // Any audio exported from this note that isn't explicitly embedded in the body
-                if !extra_manifest_audio.is_empty() {
-                    div { class: "note-audio-dock",
-                        for (idx, embed) in extra_manifest_audio.iter().enumerate() {
-                            InlineAudioCard {
-                                key: "live-extra-audio-{idx}-{embed.path}",
-                                embed: embed.clone(),
-                                record: manifest.get_export(&embed.path).cloned(),
+            // Single continuous scrollable page
+            div { class: "editor-scroll-viewport",
+                div { class: "rich-editor-page",
+                    // Inline editable Note Title
+                    input {
+                        id: "note-title-input",
+                        class: "note-title-input",
+                        placeholder: "Untitled",
+                        value: "{title_draft}",
+                        oninput: move |evt| state.active_note_title_draft.set(evt.value()),
+                        onblur: move |_| state.commit_active_note_title(),
+                        onkeydown: move |evt| {
+                            if evt.key() == Key::Enter {
+                                evt.prevent_default();
+                                state.commit_active_note_title();
+                                spawn(async move {
+                                    let _ = document::eval(
+                                        "const el = document.getElementById('rich-md-editor'); if (el) el.focus();"
+                                    ).await;
+                                });
                             }
-                        }
-                    }
-                }
-
-                if blocks.is_empty() && active_edit.is_none() {
-                    div {
-                        class: "live-empty-prompt",
-                        onclick: move |_| {
-                            let len = state.editor_content.read().len();
-                            editing_range.set((len, len));
-                            editing_draft.set(String::new());
-                            editing_idx.set(Some(0));
-                            focus_live_block_editor();
                         },
-                        "Click here to start writing in Markdown (headings, **bold**, *italic*, > quotes, lists, ![[audio.mp3]])..."
                     }
-                }
 
-                for (idx, block) in blocks.into_iter().enumerate() {
-                    if active_edit == Some(idx) {
-                        {
-                            let line_count = editing_draft.read().lines().count().clamp(2, 18);
-                            rsx! {
-                                div { key: "live-edit-{idx}", class: "live-block-editing",
-                                    textarea {
-                                        id: "live-block-editor",
-                                        class: "live-block-textarea",
-                                        rows: "{line_count}",
-                                        value: "{editing_draft}",
-                                        oninput: move |evt| editing_draft.set(evt.value()),
-                                        onblur: move |_| {
-                                            commit_active_block(state, editing_idx, editing_draft, editing_range);
-                                        },
-                                        onkeydown: move |evt| {
-                                            if evt.key() == Key::Escape {
-                                                evt.prevent_default();
-                                                commit_active_block(state, editing_idx, editing_draft, editing_range);
-                                            } else if (evt.modifiers().ctrl() || evt.modifiers().meta())
-                                                && evt.key() == Key::Character("s".to_string())
-                                            {
-                                                evt.prevent_default();
-                                                commit_active_block(state, editing_idx, editing_draft, editing_range);
-                                                state.save_active_note_now();
-                                            }
-                                        },
-                                    }
-                                    div { class: "live-block-hint",
-                                        "Editing Markdown block · Click outside or press Esc to render"
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        match block.kind {
-                            LiveBlockKind::Frontmatter(props) => {
-                                let raw = block.raw.clone();
-                                let start = block.start;
-                                let end = block.end;
-                                rsx! {
-                                    div {
-                                        key: "live-fm-{idx}",
-                                        class: "live-block-wrapper",
-                                        title: "Click to edit YAML frontmatter",
-                                        onclick: move |_| {
-                                            commit_active_block(state, editing_idx, editing_draft, editing_range);
-                                            editing_range.set((start, end));
-                                            editing_draft.set(raw.clone());
-                                            editing_idx.set(Some(idx));
-                                            focus_live_block_editor();
-                                        },
-                                        FrontmatterBar { properties: props }
-                                    }
-                                }
-                            }
-                            LiveBlockKind::AudioPlayer(embed) => {
-                                let record = manifest.get_export(&embed.path).cloned();
-                                rsx! {
-                                    div { key: "live-audio-{idx}-{embed.path}", class: "live-audio-block",
-                                        InlineAudioCard { embed, record }
-                                    }
-                                }
-                            }
-                            LiveBlockKind::FormattedHtml(html) => {
-                                let raw = block.raw.clone();
-                                let start = block.start;
-                                let end = block.end;
-                                rsx! {
-                                    div {
-                                        key: "live-html-{idx}",
-                                        class: "live-block-wrapper markdown-prose",
-                                        onclick: move |_| {
-                                            let raw_clone = raw.clone();
-                                            spawn(async move {
-                                                // Don't interrupt if user was highlighting text for TTS
-                                                let sel = read_window_selection().await;
-                                                if !sel.trim().is_empty() {
-                                                    return;
-                                                }
-                                                commit_active_block(state, editing_idx, editing_draft, editing_range);
-                                                editing_range.set((start, end));
-                                                editing_draft.set(raw_clone);
-                                                editing_idx.set(Some(idx));
-                                                focus_live_block_editor();
-                                            });
-                                        },
-                                        dangerous_inner_html: "{html}",
-                                    }
+                    // Clean YAML frontmatter properties bar (if present)
+                    if !fm_list.is_empty() {
+                        FrontmatterBar { properties: fm_list }
+                    }
+
+                    // Playable In-Note Audio Players right inside the note
+                    if !note_embeds.is_empty() {
+                        div { class: "note-audio-dock",
+                            for (idx, embed) in note_embeds.iter().enumerate() {
+                                InlineAudioCard {
+                                    key: "rich-audio-{idx}-{embed.path}",
+                                    embed: embed.clone(),
+                                    record: manifest.get_export(&embed.path).cloned(),
                                 }
                             }
                         }
                     }
-                }
 
-                // If appending a brand-new block at the end
-                if active_edit == Some(usize::MAX) {
-                    div { class: "live-block-editing",
-                        textarea {
-                            id: "live-block-editor",
-                            class: "live-block-textarea",
-                            rows: "3",
-                            placeholder: "Write Markdown paragraph...",
-                            value: "{editing_draft}",
-                            oninput: move |evt| editing_draft.set(evt.value()),
-                            onblur: move |_| {
-                                commit_active_block(state, editing_idx, editing_draft, editing_range);
-                            },
-                            onkeydown: move |evt| {
-                                if evt.key() == Key::Escape {
+                    // ONE continuous, fluid rich Markdown document (no click-per-block nonsense!)
+                    div {
+                        id: "rich-md-editor",
+                        class: "rich-md-editor markdown-prose",
+                        contenteditable: "true",
+                        spellcheck: "true",
+                        "data-placeholder": "Start writing your story... Type # for headings, **bold**, *italic*, > quotes, - lists, or use the toolbar above.",
+                        oninput: move |_| {
+                            let next = *sync_gen.read() + 1;
+                            sync_gen.set(next);
+                            state.editor_dirty.set(true);
+                            spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(240)).await;
+                                if *sync_gen.read() == next {
+                                    sync_rich_editor_to_state(&mut state).await;
+                                }
+                            });
+                        },
+                        onblur: move |_| {
+                            spawn(async move {
+                                sync_rich_editor_to_state(&mut state).await;
+                            });
+                        },
+                        onkeydown: move |evt| {
+                            if evt.modifiers().ctrl() || evt.modifiers().meta() {
+                                let key = evt.key();
+                                if key == Key::Character("s".to_string()) {
                                     evt.prevent_default();
-                                    commit_active_block(state, editing_idx, editing_draft, editing_range);
+                                    spawn(async move {
+                                        sync_rich_editor_to_state(&mut state).await;
+                                        state.save_active_note_now();
+                                    });
+                                } else if key == Key::Character("n".to_string()) {
+                                    evt.prevent_default();
+                                    spawn(async move {
+                                        sync_rich_editor_to_state(&mut state).await;
+                                        let folder = state.selected_folder.read().clone();
+                                        state.create_note_in(folder.as_deref());
+                                    });
                                 }
-                            },
-                        }
-                    }
-                } else {
-                    div {
-                        class: "live-add-block",
-                        onclick: move |_| {
-                            commit_active_block(state, editing_idx, editing_draft, editing_range);
-                            let mut cur = state.editor_content.read().clone();
-                            if !cur.is_empty() && !cur.ends_with("\n\n") {
-                                if !cur.ends_with('\n') {
-                                    cur.push('\n');
-                                }
-                                cur.push('\n');
-                                state.editor_content.set(cur.clone());
                             }
-                            let end_pos = cur.len();
-                            editing_range.set((end_pos, end_pos));
-                            editing_draft.set(String::new());
-                            editing_idx.set(Some(usize::MAX));
-                            focus_live_block_editor();
                         },
-                        "+ Click to add paragraph..."
+                        oncontextmenu: move |evt| {
+                            evt.prevent_default();
+                            let coords = evt.client_coordinates();
+                            spawn(async move {
+                                sync_rich_editor_to_state(&mut state).await;
+                                let selected = read_window_selection().await;
+                                state.selected_text.set(selected.clone());
+                                state.context_menu.set(Some(ContextMenuState {
+                                    x: coords.x,
+                                    y: coords.y,
+                                    selected_text: selected,
+                                }));
+                            });
+                        },
+                        onmouseup: move |_| {
+                            spawn(async move {
+                                let selected = read_window_selection().await;
+                                state.selected_text.set(selected);
+                            });
+                        },
                     }
                 }
             }
@@ -523,6 +416,9 @@ fn FrontmatterBar(properties: Vec<(String, String)>) -> Element {
     }
 }
 
+/// Sticky Markdown Formatting Toolbar pinned at the top of the editor viewport so it always
+/// follows you down the page. Uses `onmousedown: prevent_default()` so clicking a button
+/// never collapses your text selection.
 #[component]
 fn MarkdownFormatToolbar() -> Element {
     let state = use_context::<AppState>();
@@ -530,20 +426,30 @@ fn MarkdownFormatToolbar() -> Element {
         div { class: "md-format-toolbar",
             button {
                 class: "md-fmt-btn",
-                title: "Heading 1",
-                onclick: move |_| apply_markdown_wrap(state, "# ", "", "Heading 1"),
+                title: "Normal Paragraph (Ctrl+0)",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "p"),
+                "Text"
+            }
+            button {
+                class: "md-fmt-btn",
+                title: "Heading 1 (Ctrl+1)",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "h1"),
                 "H1"
             }
             button {
                 class: "md-fmt-btn",
-                title: "Heading 2",
-                onclick: move |_| apply_markdown_wrap(state, "## ", "", "Heading 2"),
+                title: "Heading 2 (Ctrl+2)",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "h2"),
                 "H2"
             }
             button {
                 class: "md-fmt-btn",
-                title: "Heading 3",
-                onclick: move |_| apply_markdown_wrap(state, "### ", "", "Heading 3"),
+                title: "Heading 3 (Ctrl+3)",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "h3"),
                 "H3"
             }
             span { class: "md-fmt-sep" }
@@ -551,53 +457,69 @@ fn MarkdownFormatToolbar() -> Element {
                 class: "md-fmt-btn",
                 style: "font-weight: 700;",
                 title: "Bold (Ctrl+B)",
-                onclick: move |_| apply_markdown_wrap(state, "**", "**", "bold text"),
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "bold"),
                 "B"
             }
             button {
                 class: "md-fmt-btn",
                 style: "font-style: italic;",
                 title: "Italic (Ctrl+I)",
-                onclick: move |_| apply_markdown_wrap(state, "*", "*", "italic text"),
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "italic"),
                 "I"
             }
             button {
                 class: "md-fmt-btn",
                 style: "text-decoration: line-through;",
-                title: "Strikethrough",
-                onclick: move |_| apply_markdown_wrap(state, "~~", "~~", "strikethrough"),
+                title: "Strikethrough (Ctrl+Shift+X)",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "strike"),
                 "S"
             }
             button {
                 class: "md-fmt-btn",
                 title: "Highlight (==text==)",
-                onclick: move |_| apply_markdown_wrap(state, "==", "==", "highlight"),
-                "=="
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "highlight"),
+                "Mark"
             }
             span { class: "md-fmt-sep" }
             button {
                 class: "md-fmt-btn",
-                title: "Blockquote",
-                onclick: move |_| apply_markdown_wrap(state, "> ", "", "Quote"),
+                title: "Blockquote (> )",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "quote"),
                 "Quote"
             }
             button {
                 class: "md-fmt-btn",
-                title: "Bullet List",
-                onclick: move |_| apply_markdown_wrap(state, "- ", "", "List item"),
-                "List"
+                title: "Bullet List (- )",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "ul"),
+                "Bullets"
             }
             button {
                 class: "md-fmt-btn",
-                title: "Inline Code",
-                onclick: move |_| apply_markdown_wrap(state, "`", "`", "code"),
+                title: "Numbered List (1. )",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "ol"),
+                "Numbered"
+            }
+            span { class: "md-fmt-sep" }
+            button {
+                class: "md-fmt-btn",
+                title: "Inline Code (`code`)",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "code"),
                 "Code"
             }
             button {
                 class: "md-fmt-btn",
-                title: "Horizontal Divider",
-                onclick: move |_| apply_markdown_wrap(state, "\n---\n", "", ""),
-                "HR"
+                title: "Horizontal Divider (---)",
+                onmousedown: move |evt| evt.prevent_default(),
+                onclick: move |_| exec_editor_format(state, "hr"),
+                "Divider"
             }
         }
     }
@@ -1330,48 +1252,22 @@ async fn read_window_selection() -> String {
     }
 }
 
-fn focus_live_block_editor() {
-    spawn(async move {
-        let js = r"
-            requestAnimationFrame(() => {
-                const el = document.getElementById('live-block-editor');
-                if (el) {
-                    el.focus();
-                    const end = el.value.length;
-                    el.setSelectionRange(end, end);
-                }
-            });
-        ";
-        let _ = document::eval(js).await;
-    });
+async fn sync_rich_editor_to_state(state: &mut AppState) {
+    let js = "return window.__gemcitySerializeMd ? window.__gemcitySerializeMd() : null;";
+    if let Ok(val) = document::eval(js).await
+        && let Some(md) = val.as_str()
+        && *state.editor_content.peek() != md
+    {
+        state.editor_content.set(md.to_string());
+        state.editor_dirty.set(true);
+    }
 }
 
-fn apply_markdown_wrap(
-    mut state: AppState,
-    prefix: &'static str,
-    suffix: &'static str,
-    placeholder: &'static str,
-) {
+fn exec_editor_format(mut state: AppState, action: &'static str) {
     spawn(async move {
-        let prefix_json = serde_json::to_string(prefix).unwrap_or_else(|_| "\"\"".to_string());
-        let suffix_json = serde_json::to_string(suffix).unwrap_or_else(|_| "\"\"".to_string());
-        let placeholder_json =
-            serde_json::to_string(placeholder).unwrap_or_else(|_| "\"\"".to_string());
+        let action_json = serde_json::to_string(action).unwrap_or_else(|_| "\"\"".to_string());
         let js = format!(
-            r"
-            const el = document.getElementById('story-editor');
-            if (!el) return null;
-            const start = el.selectionStart ?? el.value.length;
-            const end = el.selectionEnd ?? el.value.length;
-            const selected = el.value.substring(start, end) || {placeholder_json};
-            const inserted = {prefix_json} + selected + {suffix_json};
-            const next = el.value.substring(0, start) + inserted + el.value.substring(end);
-            el.value = next;
-            el.focus();
-            const selStart = start + ({prefix_json}).length;
-            el.setSelectionRange(selStart, selStart + selected.length);
-            return next;
-            "
+            "{RICH_EDITOR_JS}\nreturn window.__gemcityFormat ? window.__gemcityFormat({action_json}) : null;"
         );
         if let Ok(val) = document::eval(&js).await
             && let Some(updated) = val.as_str()
@@ -1381,4 +1277,5 @@ fn apply_markdown_wrap(
         }
     });
 }
+
 
